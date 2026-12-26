@@ -13,6 +13,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import Assistant from "./Assistant";
 
 const NAV = [
   { to: "/", label: "Overview", short: "Overview", icon: LayoutDashboard, end: true },
@@ -67,6 +68,7 @@ export default function Layout() {
   }, [loc.pathname]);
 
   return (
+    <>
     <div className={`app-shell ${open ? "nav-open" : ""}`}>
       <div className="app-frame">
         <aside className="rail" aria-label="Primary navigation">
@@ -167,5 +169,7 @@ export default function Layout() {
         </div>
       </div>
     </div>
+    <Assistant />
+    </>
   );
 }

@@ -7,6 +7,10 @@ frontend/tsconfig.tsbuildinfo
 frontend/.gstack/
 backend/uvicorn.*.log
 
+# Local secrets: model API key for the Pulse AI assistant (template: .env.example)
+.env
+.env.local
+
 # Raw dataset download (fetch it again with: .\pipeline.ps1 -Download)
 data/raw/
 

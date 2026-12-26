@@ -71,6 +71,10 @@ Six pages, all backed by real computed artifacts (no placeholder data):
 | **Decision Simulator** | `/simulator` | Two tabs: **Pricing & Promo** (per-category price moves, 1% steps; preset discounts; optimizer; uniform discount sweep; category breakdown) and **Campaign Targeting** (eligible audience, cap by CLV, lift/discount/cost/margin, outcome by segment, sensitivity, targeted vs. blast comparison) |
 | **Model Insights** | `/insights` | Segmentation quality by *k*, segment composition, price elasticity by category, pipeline/quality counts, limitations & responsible-use notes |
 
+**Pulse AI assistant** (every page): the floating sparkle button in the bottom-right opens a chat panel
+that answers questions grounded in these same trained artifacts. Bring your own model key - see
+[Pulse AI assistant setup](#pulse-ai-assistant-setup).
+
 ### Screenshots
 
 | Demand Forecast | Customer Segments |
@@ -89,6 +93,27 @@ Six pages, all backed by real computed artifacts (no placeholder data):
 
 The layout is responsive: desktop (3/6-column grids), tablet (2 columns, collapsed sidebar), and
 phone (2-column KPIs, slide-in navigation drawer).
+
+<p align="center"><img src="docs/screenshots/09-ai-assistant.png" width="760" alt="Pulse AI assistant panel showing the API key setup card" /></p>
+
+### Pulse AI assistant setup
+
+1. Open **`.env`** in the project root (it is created automatically from `.env.example` on first run).
+2. Paste your model API key after `AI_API_KEY=` and save the file.
+3. Open the assistant again (or press **Check again**). No restart is needed - `.env` is re-read on
+   every request.
+
+`AI_PROVIDER=auto` (the default) picks the provider from the key prefix: `sk-...` OpenAI, `sk-ant-...`
+Anthropic Claude, `AIza...` Google Gemini, `sk-or-...` OpenRouter, `gsk_...` Groq. For a local Ollama
+server set `AI_PROVIDER=ollama`. `AI_MODEL` and `AI_BASE_URL` override the default model / endpoint.
+The key stays local: `.env` is git-ignored. Without a key the rest of the app works normally and the
+panel shows these steps, with the full path of the file to edit.
+
+How it works: `backend/app/assistant.py` builds a compact digest of every trained artifact (KPIs,
+forecast, segments, churn/CLV, elasticities and simulator baselines) plus the current page, sends it
+as the system prompt through the chosen provider, and returns the reply. Chat history is kept in the
+browser tab for the session only. The assistant never writes to artifacts or calls the simulators;
+it is read-only decision support.
 
 ---
 
@@ -328,16 +353,22 @@ profit  = revenue − (base_weekly_revenue × weeks × (1 − margin)) × m^ε
       data/raw/online_retail_II.xlsx → data/processed/*.parquet + eda_summary.json
 ```
 
+The **Pulse AI assistant** lives in `backend/app/assistant.py` beside the FastAPI app: it reads `.env`,
+builds the grounded context from `backend/artifacts/*` and calls the configured model provider over
+HTTPS using only the Python standard library (no extra packages).
+
 ### Project layout
 
 ```
 Project_retailpulse/
 ├─ run.ps1 / run.bat / dev.ps1 / pipeline.ps1   one-command launchers
+├─ .env / .env.example                           Pulse AI key + provider config (.env is git-ignored)
 ├─ backend/
 │  ├─ requirements.txt
 │  ├─ smoke_test.py                              24 API checks
 │  ├─ app/
 │  │  ├─ main.py                                 FastAPI app + endpoints + SPA serving
+│  │  ├─ assistant.py                            Pulse AI: .env config, provider adapters, grounded context
 │  │  └─ simulator.py                            pricing + targeting simulation math
 │  ├─ pipeline/
 │  │  ├─ 01_prepare_data.py                      cleaning, categories, weekly grid, RFM, EDA
@@ -345,7 +376,7 @@ Project_retailpulse/
 │  └─ artifacts/                                 model outputs served by the API
 ├─ frontend/
 │  ├─ src/pages/                                 Overview, Forecast, Segments, ChurnClv, Simulator, Insights
-│  ├─ src/components/                            Layout (icon rail + pill tabs), UI primitives (cards, charts, pills…)
+│  ├─ src/components/                            Layout (rail + pill tabs), Assistant (Pulse AI chat), UI primitives (cards, charts, pills…)
 │  ├─ src/api.ts, types.ts, format.ts            data hooks & formatting helpers
 │  ├─ src/styles.css                             light glass theme + responsive breakpoints
 │  ├─ public/fonts/                              bundled Plus Jakarta Sans (woff2, offline)
@@ -373,6 +404,8 @@ Project_retailpulse/
 | POST | `/api/simulate/pricing` | `{discounts: {category: pct}, margin_pct, horizon_weeks}` → per-category + total economics, uniform sweep, optimizer |
 | POST | `/api/simulate/targeting` | `{segments?, risk_bands?, min_churn?, max_customers?, retention_lift_pct?, offer_discount_pct?, contact_cost?, margin_pct?}` → segments, sensitivity, targeted vs. all |
 | GET | `/api/insights` | Aggregated metrics + pipeline quality + limitations text |
+| GET | `/api/assistant/status` | Pulse AI configuration status (configured, provider, model - never the key) |
+| POST | `/api/assistant/chat` | `{messages: [{role, content}], page?}` → grounded assistant reply via the configured model provider |
 | GET | `/docs` | Swagger UI generated from the FastAPI schema |
 
 ---
@@ -388,6 +421,12 @@ Project_retailpulse/
 - **Interactions tested:** forecast series switching, simulator presets / optimizer / margin changes
   / targeting chip filters / customer cap / targeted-vs-blast comparison, customer explorer
   search / filter / sort / pagination / drawer open / Escape close, responsive drawer navigation.
+- **Pulse AI assistant:** provider adapters (OpenAI-compatible, Anthropic, Gemini) exercised against a
+  local mock model endpoint, covering grounded system prompt + current page, multi-turn history, 401 and
+  connection failures, retry, 400 validation and 503 when no key is configured. UI checked at
+  1440x1000 and 390x844: setup card, suggestion chips per page, markdown rendering (headings, bold,
+  lists, inline code), typing indicator, error bubble, session persistence across navigation and
+  Escape close. Live provider replies require your own key (see Pulse AI assistant setup).
 - **Bugs found and fixed during QA:**
   - Pricing simulator clamped negative discounts (price increases) to 0 → "Apply optimizer prices"
     did nothing; fixed clamp to −25…+50, aligned the sweep to 0–50%, added a smoke check.
@@ -423,6 +462,10 @@ Project_retailpulse/
   one retailer's transactions over two years, so results do not generalise to other retailers
   without retraining.
 - **CLV is spend-based** (revenue, not margin); margins are a single user input, not product-level costs.
+- **Pulse AI replies are LLM-generated.** They are grounded in the same trained artifacts as the
+  dashboard, but a model can still misread or omit details, and hand calculations for hypothetical
+  price or campaign scenarios are estimates. Treat replies as decision support and check the source
+  page before acting.
 - **GDPR/ethics:** customer IDs are anonymised integers from the public dataset; no personal data is used.
 
 ---

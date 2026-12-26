@@ -367,6 +367,35 @@ def insights() -> dict[str, Any]:
 
 
 # ---------------------------------------------------------------------------
+# Pulse AI assistant (grounded chat over the trained artifacts)
+# ---------------------------------------------------------------------------
+from .assistant import AssistantError, assistant_status, chat as assistant_chat  # noqa: E402
+
+
+class AssistantMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=8000)
+
+
+class AssistantChatRequest(BaseModel):
+    messages: list[AssistantMessage] = Field(min_length=1, max_length=40)
+    page: str | None = Field(default=None, max_length=200)
+
+
+@app.get("/api/assistant/status")
+def assistant_status_endpoint() -> dict[str, Any]:
+    return assistant_status()
+
+
+@app.post("/api/assistant/chat")
+def assistant_chat_endpoint(req: AssistantChatRequest) -> dict[str, Any]:
+    try:
+        return assistant_chat([m.model_dump() for m in req.messages], req.page)
+    except AssistantError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.message) from None
+
+
+# ---------------------------------------------------------------------------
 # Serve built frontend (production) when available
 # ---------------------------------------------------------------------------
 if DIST.exists():
