@@ -1,0 +1,962 @@
+{
+  "generated_at": "2026-12-26 14:22:43",
+  "modeling_setup": {
+    "train_customers": 3391,
+    "test_customers": 848,
+    "feature_window": "Dec 2009 - Nov 2010",
+    "label_window": "Dec 2010 - Nov 2011 (12 months)",
+    "churn_rate_test": 0.3608,
+    "features": [
+      "Recency (days since last order)",
+      "Order frequency",
+      "Total spend",
+      "Total units",
+      "Avg order value",
+      "Unique products",
+      "Customer tenure",
+      "Avg days between orders",
+      "Avg basket size",
+      "Active months",
+      "Orders last 90 days",
+      "Spend last 90 days",
+      "UK customer",
+      "Orders per month",
+      "Spend per month",
+      "Recency vs usual order gap",
+      "Share of spend in last 90 days",
+      "Share of orders in last 90 days"
+    ]
+  },
+  "churn": {
+    "best_model": "Logistic Regression (baseline)",
+    "comparison": {
+      "Logistic Regression (baseline)": {
+        "roc_auc": 0.7885,
+        "pr_auc": 0.6508,
+        "brier": 0.177,
+        "recall_top20pct": 0.6882,
+        "accuracy": 0.7205
+      },
+      "LightGBM": {
+        "roc_auc": 0.7836,
+        "pr_auc": 0.6262,
+        "brier": 0.1804,
+        "recall_top20pct": 0.6588,
+        "accuracy": 0.7229
+      },
+      "XGBoost": {
+        "roc_auc": 0.7834,
+        "pr_auc": 0.6231,
+        "brier": 0.1802,
+        "recall_top20pct": 0.6529,
+        "accuracy": 0.7241
+      }
+    },
+    "calibration": [
+      {
+        "bin": 1,
+        "mean_predicted": 0.0454,
+        "actual_churn_rate": 0.0294,
+        "n": 170
+      },
+      {
+        "bin": 2,
+        "mean_predicted": 0.182,
+        "actual_churn_rate": 0.1953,
+        "n": 169
+      },
+      {
+        "bin": 3,
+        "mean_predicted": 0.3564,
+        "actual_churn_rate": 0.3824,
+        "n": 170
+      },
+      {
+        "bin": 4,
+        "mean_predicted": 0.5117,
+        "actual_churn_rate": 0.5089,
+        "n": 169
+      },
+      {
+        "bin": 5,
+        "mean_predicted": 0.6802,
+        "actual_churn_rate": 0.6882,
+        "n": 170
+      }
+    ],
+    "feature_importance": [
+      {
+        "feature": "Spend last 90 days",
+        "importance_pct": 17.36
+      },
+      {
+        "feature": "Orders last 90 days",
+        "importance_pct": 11.7
+      },
+      {
+        "feature": "Avg days between orders",
+        "importance_pct": 10.19
+      },
+      {
+        "feature": "Total spend",
+        "importance_pct": 8.08
+      },
+      {
+        "feature": "Share of orders in last 90 days",
+        "importance_pct": 7.7
+      },
+      {
+        "feature": "Active months",
+        "importance_pct": 7.64
+      },
+      {
+        "feature": "Order frequency",
+        "importance_pct": 7.29
+      },
+      {
+        "feature": "Customer tenure",
+        "importance_pct": 6.42
+      },
+      {
+        "feature": "Recency vs usual order gap",
+        "importance_pct": 6.4
+      },
+      {
+        "feature": "Share of spend in last 90 days",
+        "importance_pct": 4.72
+      }
+    ],
+    "risk_bands": [
+      {
+        "band": "Low",
+        "customers": 2581,
+        "share_pct": 44.1,
+        "historic_revenue": 14830670.21,
+        "avg_churn_prob": 0.0828,
+        "avg_clv": 3525.8
+      },
+      {
+        "band": "Medium",
+        "customers": 1280,
+        "share_pct": 21.9,
+        "historic_revenue": 1188565.27,
+        "avg_churn_prob": 0.3755,
+        "avg_clv": 427.4
+      },
+      {
+        "band": "High",
+        "customers": 1044,
+        "share_pct": 17.8,
+        "historic_revenue": 550629.74,
+        "avg_churn_prob": 0.5887,
+        "avg_clv": 205.73
+      },
+      {
+        "band": "Critical",
+        "customers": 947,
+        "share_pct": 16.2,
+        "historic_revenue": 498702.75,
+        "avg_churn_prob": 0.86,
+        "avg_clv": 67.7
+      }
+    ]
+  },
+  "clv": {
+    "best_model": "Two-part ratio LightGBM",
+    "method": "Two-part: P(active next 12m) x historic spend x LightGBM growth ratio (trained on retained customers)",
+    "comparison": {
+      "Zero spend baseline": {
+        "mae": 1885.58,
+        "rmse": 11108.92,
+        "r2": -0.0297
+      },
+      "Historic spend baseline": {
+        "mae": 1271.52,
+        "rmse": 5395.86,
+        "r2": 0.7571
+      },
+      "Historic spend x P(active)": {
+        "mae": 1165.14,
+        "rmse": 5368.52,
+        "r2": 0.7595
+      },
+      "Two-part ratio LightGBM": {
+        "mae": 1077.14,
+        "rmse": 5272.9,
+        "r2": 0.768
+      },
+      "Two-part ratio XGBoost": {
+        "mae": 1117.85,
+        "rmse": 5660.75,
+        "r2": 0.7326
+      }
+    },
+    "feature_importance": [
+      {
+        "feature": "Unique products",
+        "importance_pct": 10.94
+      },
+      {
+        "feature": "Avg order value",
+        "importance_pct": 10.39
+      },
+      {
+        "feature": "Avg basket size",
+        "importance_pct": 10.28
+      },
+      {
+        "feature": "Total spend",
+        "importance_pct": 7.72
+      },
+      {
+        "feature": "Recency (days since last order)",
+        "importance_pct": 7.33
+      },
+      {
+        "feature": "Total units",
+        "importance_pct": 6.94
+      },
+      {
+        "feature": "Customer tenure",
+        "importance_pct": 6.94
+      },
+      {
+        "feature": "Spend last 90 days",
+        "importance_pct": 6.72
+      },
+      {
+        "feature": "Recency vs usual order gap",
+        "importance_pct": 6.11
+      },
+      {
+        "feature": "Avg days between orders",
+        "importance_pct": 6.06
+      }
+    ],
+    "segment_clv": [
+      {
+        "segment": "Champions",
+        "customers": 890,
+        "avg_clv": 8147.09,
+        "avg_hist_monetary": 13377.68,
+        "avg_churn_prob": 0.0313
+      },
+      {
+        "segment": "Loyal Customers",
+        "customers": 1689,
+        "avg_clv": 1119.97,
+        "avg_hist_monetary": 1936.37,
+        "avg_churn_prob": 0.1282
+      },
+      {
+        "segment": "At Risk",
+        "customers": 847,
+        "avg_clv": 443.78,
+        "avg_hist_monetary": 1259.93,
+        "avg_churn_prob": 0.4383
+      },
+      {
+        "segment": "Occasional / Regulars",
+        "customers": 1348,
+        "avg_clv": 246.41,
+        "avg_hist_monetary": 412.84,
+        "avg_churn_prob": 0.4703
+      },
+      {
+        "segment": "Hibernating",
+        "customers": 1078,
+        "avg_clv": 70.01,
+        "avg_hist_monetary": 248.83,
+        "avg_churn_prob": 0.8106
+      }
+    ],
+    "total_predicted_clv": 9926042.91,
+    "avg_predicted_clv": 1696.18
+  },
+  "top_risk": [
+    {
+      "customer_id": 17850,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "churn_prob": 1.0,
+      "clv_pred": 0.0,
+      "monetary": 51208.87,
+      "recency_days": 373,
+      "frequency": 155
+    },
+    {
+      "customer_id": 17448,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "churn_prob": 1.0,
+      "clv_pred": 0.0,
+      "monetary": 14448.67,
+      "recency_days": 530,
+      "frequency": 41
+    },
+    {
+      "customer_id": 13687,
+      "country": "United Kingdom",
+      "segment": "At Risk",
+      "churn_prob": 0.9999,
+      "clv_pred": 0.93,
+      "monetary": 11880.84,
+      "recency_days": 439,
+      "frequency": 1
+    },
+    {
+      "customer_id": 12482,
+      "country": "Sweden",
+      "segment": "Champions",
+      "churn_prob": 0.9987,
+      "clv_pred": 14.17,
+      "monetary": 21941.72,
+      "recency_days": 577,
+      "frequency": 27
+    },
+    {
+      "customer_id": 12835,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "churn_prob": 0.9986,
+      "clv_pred": 2.73,
+      "monetary": 5996.83,
+      "recency_days": 428,
+      "frequency": 41
+    },
+    {
+      "customer_id": 16410,
+      "country": "United Kingdom",
+      "segment": "Hibernating",
+      "churn_prob": 0.941,
+      "clv_pred": 24.28,
+      "monetary": 130.32,
+      "recency_days": 735,
+      "frequency": 1
+    },
+    {
+      "customer_id": 15999,
+      "country": "United Kingdom",
+      "segment": "Hibernating",
+      "churn_prob": 0.9406,
+      "clv_pred": 4.95,
+      "monetary": 20.4,
+      "recency_days": 736,
+      "frequency": 1
+    },
+    {
+      "customer_id": 15833,
+      "country": "United Kingdom",
+      "segment": "Hibernating",
+      "churn_prob": 0.9401,
+      "clv_pred": 15.56,
+      "monetary": 80.4,
+      "recency_days": 738,
+      "frequency": 1
+    },
+    {
+      "customer_id": 17606,
+      "country": "United Kingdom",
+      "segment": "Hibernating",
+      "churn_prob": 0.94,
+      "clv_pred": 15.5,
+      "monetary": 87.3,
+      "recency_days": 738,
+      "frequency": 1
+    },
+    {
+      "customer_id": 14347,
+      "country": "United Kingdom",
+      "segment": "Hibernating",
+      "churn_prob": 0.9399,
+      "clv_pred": 15.22,
+      "monetary": 82.6,
+      "recency_days": 737,
+      "frequency": 1
+    },
+    {
+      "customer_id": 16301,
+      "country": "United Kingdom",
+      "segment": "Hibernating",
+      "churn_prob": 0.9397,
+      "clv_pred": 17.77,
+      "monetary": 107.33,
+      "recency_days": 737,
+      "frequency": 1
+    },
+    {
+      "customer_id": 14106,
+      "country": "United Kingdom",
+      "segment": "Hibernating",
+      "churn_prob": 0.9396,
+      "clv_pred": 28.28,
+      "monetary": 214.8,
+      "recency_days": 738,
+      "frequency": 1
+    },
+    {
+      "customer_id": 12934,
+      "country": "United Kingdom",
+      "segment": "Hibernating",
+      "churn_prob": 0.9396,
+      "clv_pred": 23.66,
+      "monetary": 181.65,
+      "recency_days": 737,
+      "frequency": 1
+    },
+    {
+      "customer_id": 17056,
+      "country": "United Kingdom",
+      "segment": "Hibernating",
+      "churn_prob": 0.9396,
+      "clv_pred": 24.52,
+      "monetary": 128.60000000000002,
+      "recency_days": 739,
+      "frequency": 1
+    },
+    {
+      "customer_id": 17909,
+      "country": "United Kingdom",
+      "segment": "Hibernating",
+      "churn_prob": 0.9396,
+      "clv_pred": 16.54,
+      "monetary": 110.05,
+      "recency_days": 738,
+      "frequency": 1
+    },
+    {
+      "customer_id": 15642,
+      "country": "United Kingdom",
+      "segment": "Hibernating",
+      "churn_prob": 0.9396,
+      "clv_pred": 17.57,
+      "monetary": 105.77999999999999,
+      "recency_days": 730,
+      "frequency": 1
+    },
+    {
+      "customer_id": 17592,
+      "country": "United Kingdom",
+      "segment": "Hibernating",
+      "churn_prob": 0.9389,
+      "clv_pred": 18.75,
+      "monetary": 148.3,
+      "recency_days": 739,
+      "frequency": 1
+    },
+    {
+      "customer_id": 17151,
+      "country": "United Kingdom",
+      "segment": "Hibernating",
+      "churn_prob": 0.9388,
+      "clv_pred": 27.88,
+      "monetary": 231.90000000000003,
+      "recency_days": 736,
+      "frequency": 1
+    },
+    {
+      "customer_id": 16663,
+      "country": "United Kingdom",
+      "segment": "Hibernating",
+      "churn_prob": 0.9388,
+      "clv_pred": 20.3,
+      "monetary": 165.0,
+      "recency_days": 730,
+      "frequency": 1
+    },
+    {
+      "customer_id": 16605,
+      "country": "United Kingdom",
+      "segment": "Hibernating",
+      "churn_prob": 0.9388,
+      "clv_pred": 13.65,
+      "monetary": 60.48,
+      "recency_days": 725,
+      "frequency": 1
+    },
+    {
+      "customer_id": 17087,
+      "country": "United Kingdom",
+      "segment": "Hibernating",
+      "churn_prob": 0.9387,
+      "clv_pred": 25.28,
+      "monetary": 221.53,
+      "recency_days": 738,
+      "frequency": 1
+    },
+    {
+      "customer_id": 16459,
+      "country": "United Kingdom",
+      "segment": "Hibernating",
+      "churn_prob": 0.9387,
+      "clv_pred": 13.15,
+      "monetary": 71.78999999999999,
+      "recency_days": 730,
+      "frequency": 1
+    },
+    {
+      "customer_id": 14717,
+      "country": "United Kingdom",
+      "segment": "Hibernating",
+      "churn_prob": 0.9386,
+      "clv_pred": 13.49,
+      "monetary": 81.3,
+      "recency_days": 734,
+      "frequency": 1
+    },
+    {
+      "customer_id": 16645,
+      "country": "United Kingdom",
+      "segment": "Hibernating",
+      "churn_prob": 0.9385,
+      "clv_pred": 17.29,
+      "monetary": 160.39,
+      "recency_days": 736,
+      "frequency": 1
+    },
+    {
+      "customer_id": 15479,
+      "country": "United Kingdom",
+      "segment": "Hibernating",
+      "churn_prob": 0.9384,
+      "clv_pred": 19.33,
+      "monetary": 147.4,
+      "recency_days": 734,
+      "frequency": 1
+    },
+    {
+      "customer_id": 14468,
+      "country": "United Kingdom",
+      "segment": "Hibernating",
+      "churn_prob": 0.9383,
+      "clv_pred": 19.82,
+      "monetary": 204.24,
+      "recency_days": 734,
+      "frequency": 1
+    },
+    {
+      "customer_id": 14574,
+      "country": "United Kingdom",
+      "segment": "Hibernating",
+      "churn_prob": 0.9381,
+      "clv_pred": 18.67,
+      "monetary": 143.7,
+      "recency_days": 733,
+      "frequency": 1
+    },
+    {
+      "customer_id": 14977,
+      "country": "United Kingdom",
+      "segment": "Hibernating",
+      "churn_prob": 0.9381,
+      "clv_pred": 8.17,
+      "monetary": 31.93,
+      "recency_days": 726,
+      "frequency": 1
+    },
+    {
+      "customer_id": 16192,
+      "country": "United Kingdom",
+      "segment": "Hibernating",
+      "churn_prob": 0.938,
+      "clv_pred": 31.49,
+      "monetary": 351.3,
+      "recency_days": 736,
+      "frequency": 1
+    },
+    {
+      "customer_id": 15924,
+      "country": "United Kingdom",
+      "segment": "Hibernating",
+      "churn_prob": 0.938,
+      "clv_pred": 14.95,
+      "monetary": 102.82,
+      "recency_days": 732,
+      "frequency": 1
+    }
+  ],
+  "top_clv": [
+    {
+      "customer_id": 18102,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "clv_pred": 411523.67,
+      "monetary": 580987.04,
+      "frequency": 145,
+      "recency_days": 1,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 14646,
+      "country": "Netherlands",
+      "segment": "Champions",
+      "clv_pred": 365121.03,
+      "monetary": 526751.52,
+      "frequency": 145,
+      "recency_days": 2,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 16446,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "clv_pred": 196059.99,
+      "monetary": 168472.5,
+      "frequency": 2,
+      "recency_days": 1,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 14911,
+      "country": "EIRE",
+      "segment": "Champions",
+      "clv_pred": 193290.46,
+      "monetary": 272252.79,
+      "frequency": 373,
+      "recency_days": 2,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 17450,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "clv_pred": 182126.82,
+      "monetary": 244784.25,
+      "frequency": 51,
+      "recency_days": 9,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 14156,
+      "country": "EIRE",
+      "segment": "Champions",
+      "clv_pred": 175004.6,
+      "monetary": 303069.88,
+      "frequency": 144,
+      "recency_days": 10,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 13694,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "clv_pred": 112488.98,
+      "monetary": 195640.69,
+      "frequency": 143,
+      "recency_days": 4,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 17511,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "clv_pred": 101988.07,
+      "monetary": 172132.87,
+      "frequency": 60,
+      "recency_days": 3,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 16684,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "clv_pred": 95234.45,
+      "monetary": 147142.77,
+      "frequency": 55,
+      "recency_days": 5,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 15061,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "clv_pred": 89498.38,
+      "monetary": 126387.56999999999,
+      "frequency": 127,
+      "recency_days": 4,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 12415,
+      "country": "Australia",
+      "segment": "Champions",
+      "clv_pred": 88344.8,
+      "monetary": 144033.37,
+      "frequency": 24,
+      "recency_days": 25,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 15311,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "clv_pred": 75325.58,
+      "monetary": 114671.42,
+      "frequency": 207,
+      "recency_days": 1,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 17949,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "clv_pred": 74784.17,
+      "monetary": 107833.48,
+      "frequency": 116,
+      "recency_days": 2,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 13089,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "clv_pred": 70555.06,
+      "monetary": 113416.91,
+      "frequency": 203,
+      "recency_days": 3,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 14096,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "clv_pred": 66657.66,
+      "monetary": 53258.43,
+      "frequency": 17,
+      "recency_days": 5,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 16029,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "clv_pred": 62385.64,
+      "monetary": 109620.87,
+      "frequency": 106,
+      "recency_days": 39,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 15769,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "clv_pred": 60614.27,
+      "monetary": 88612.52,
+      "frequency": 46,
+      "recency_days": 8,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 12931,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "clv_pred": 54554.95,
+      "monetary": 92347.34,
+      "frequency": 57,
+      "recency_days": 22,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 13798,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "clv_pred": 51231.8,
+      "monetary": 75428.87,
+      "frequency": 110,
+      "recency_days": 2,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 17841,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "clv_pred": 49937.9,
+      "monetary": 68508.15,
+      "frequency": 211,
+      "recency_days": 2,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 12346,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "clv_pred": 48083.15,
+      "monetary": 77352.96,
+      "frequency": 3,
+      "recency_days": 326,
+      "churn_prob": 0.0121
+    },
+    {
+      "customer_id": 14298,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "clv_pred": 46596.62,
+      "monetary": 91194.49,
+      "frequency": 82,
+      "recency_days": 9,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 17389,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "clv_pred": 41781.03,
+      "monetary": 57215.33,
+      "frequency": 61,
+      "recency_days": 1,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 12748,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "clv_pred": 41779.39,
+      "monetary": 49173.79,
+      "frequency": 322,
+      "recency_days": 1,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 16422,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "clv_pred": 41257.62,
+      "monetary": 61656.42,
+      "frequency": 107,
+      "recency_days": 18,
+      "churn_prob": 0.0001
+    },
+    {
+      "customer_id": 16013,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "clv_pred": 41092.27,
+      "monetary": 56078.44,
+      "frequency": 84,
+      "recency_days": 4,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 15838,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "clv_pred": 40955.75,
+      "monetary": 73205.5,
+      "frequency": 34,
+      "recency_days": 12,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 13777,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "clv_pred": 39073.78,
+      "monetary": 49638.26,
+      "frequency": 61,
+      "recency_days": 1,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 13408,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "clv_pred": 39042.0,
+      "monetary": 50174.78,
+      "frequency": 106,
+      "recency_days": 2,
+      "churn_prob": 0.0
+    },
+    {
+      "customer_id": 14088,
+      "country": "United Kingdom",
+      "segment": "Champions",
+      "clv_pred": 37755.1,
+      "monetary": 64036.8,
+      "frequency": 16,
+      "recency_days": 11,
+      "churn_prob": 0.0
+    }
+  ],
+  "priority_winback_targets": [
+    {
+      "customer_id": 16754,
+      "segment": "Champions",
+      "churn_prob": 0.6677,
+      "clv_pred": 8994.99,
+      "monetary": 65500.07,
+      "recency_days": 373
+    },
+    {
+      "customer_id": 13902,
+      "segment": "At Risk",
+      "churn_prob": 0.7976,
+      "clv_pred": 2714.32,
+      "monetary": 34023.26,
+      "recency_days": 633
+    },
+    {
+      "customer_id": 13093,
+      "segment": "Champions",
+      "churn_prob": 0.8953,
+      "clv_pred": 1680.32,
+      "monetary": 54144.25,
+      "recency_days": 276
+    },
+    {
+      "customer_id": 18052,
+      "segment": "At Risk",
+      "churn_prob": 0.925,
+      "clv_pred": 718.26,
+      "monetary": 10877.18,
+      "recency_days": 565
+    },
+    {
+      "customer_id": 13205,
+      "segment": "At Risk",
+      "churn_prob": 0.7929,
+      "clv_pred": 705.81,
+      "monetary": 2803.2,
+      "recency_days": 444
+    },
+    {
+      "customer_id": 12511,
+      "segment": "At Risk",
+      "churn_prob": 0.6672,
+      "clv_pred": 701.08,
+      "monetary": 3084.02,
+      "recency_days": 429
+    },
+    {
+      "customer_id": 13564,
+      "segment": "Champions",
+      "churn_prob": 0.8846,
+      "clv_pred": 590.71,
+      "monetary": 15880.22,
+      "recency_days": 355
+    },
+    {
+      "customer_id": 12501,
+      "segment": "At Risk",
+      "churn_prob": 0.6434,
+      "clv_pred": 536.9,
+      "monetary": 2025.3899999999999,
+      "recency_days": 337
+    },
+    {
+      "customer_id": 16152,
+      "segment": "At Risk",
+      "churn_prob": 0.6895,
+      "clv_pred": 453.16,
+      "monetary": 1829.04,
+      "recency_days": 269
+    },
+    {
+      "customer_id": 13572,
+      "segment": "Occasional / Regulars",
+      "churn_prob": 0.6457,
+      "clv_pred": 443.64,
+      "monetary": 1384.25,
+      "recency_days": 206
+    }
+  ]
+}

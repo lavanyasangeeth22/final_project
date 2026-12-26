@@ -1,0 +1,139 @@
+{
+  "generated_at": "2026-12-26 14:22:44",
+  "method": "Within-item fixed-effects log-log regression: log(units) ~ log(price); weekly item panel",
+  "overall": {
+    "elasticity": -1.934,
+    "used_elasticity": -1.934,
+    "se": 0.008,
+    "t_stat": -244.87,
+    "n_items": 3269,
+    "n_obs": 178089
+  },
+  "by_category": [
+    {
+      "category": "Bags & Luggage",
+      "elasticity": -1.92,
+      "raw_elasticity": -1.92,
+      "source": "estimated",
+      "confidence": "high",
+      "t_stat": -56.37,
+      "n_items": 169,
+      "n_obs": 10360
+    },
+    {
+      "category": "Bath & Beauty",
+      "elasticity": -2.265,
+      "raw_elasticity": -2.265,
+      "source": "estimated",
+      "confidence": "high",
+      "t_stat": -30.96,
+      "n_items": 48,
+      "n_obs": 2526
+    },
+    {
+      "category": "Christmas",
+      "elasticity": -2.42,
+      "raw_elasticity": -2.42,
+      "source": "estimated",
+      "confidence": "high",
+      "t_stat": -45.67,
+      "n_items": 162,
+      "n_obs": 5674
+    },
+    {
+      "category": "Garden & Outdoor",
+      "elasticity": -2.058,
+      "raw_elasticity": -2.058,
+      "source": "estimated",
+      "confidence": "high",
+      "t_stat": -50.11,
+      "n_items": 134,
+      "n_obs": 6758
+    },
+    {
+      "category": "Home Decor",
+      "elasticity": -1.877,
+      "raw_elasticity": -1.877,
+      "source": "estimated",
+      "confidence": "high",
+      "t_stat": -108.04,
+      "n_items": 639,
+      "n_obs": 34389
+    },
+    {
+      "category": "Jewellery & Accessories",
+      "elasticity": -1.547,
+      "raw_elasticity": -1.547,
+      "source": "estimated",
+      "confidence": "high",
+      "t_stat": -30.74,
+      "n_items": 120,
+      "n_obs": 4469
+    },
+    {
+      "category": "Kitchen & Dining",
+      "elasticity": -1.769,
+      "raw_elasticity": -1.769,
+      "source": "estimated",
+      "confidence": "high",
+      "t_stat": -118.56,
+      "n_items": 795,
+      "n_obs": 44082
+    },
+    {
+      "category": "Lights & Candles",
+      "elasticity": -2.056,
+      "raw_elasticity": -2.056,
+      "source": "estimated",
+      "confidence": "high",
+      "t_stat": -79.47,
+      "n_items": 297,
+      "n_obs": 14914
+    },
+    {
+      "category": "Other",
+      "elasticity": -1.873,
+      "raw_elasticity": -1.873,
+      "source": "estimated",
+      "confidence": "high",
+      "t_stat": -76.83,
+      "n_items": 382,
+      "n_obs": 19038
+    },
+    {
+      "category": "Stationery & Party",
+      "elasticity": -2.093,
+      "raw_elasticity": -2.093,
+      "source": "estimated",
+      "confidence": "high",
+      "t_stat": -105.98,
+      "n_items": 470,
+      "n_obs": 29488
+    },
+    {
+      "category": "Toys & Games",
+      "elasticity": -2.303,
+      "raw_elasticity": -2.303,
+      "source": "estimated",
+      "confidence": "high",
+      "t_stat": -40.35,
+      "n_items": 117,
+      "n_obs": 6391
+    }
+  ],
+  "base_weekly_revenue_last4w": {
+    "Bags & Luggage": 28427.94,
+    "Bath & Beauty": 2742.81,
+    "Christmas": 43419.03,
+    "Garden & Outdoor": 4016.14,
+    "Home Decor": 71068.57,
+    "Jewellery & Accessories": 3085.92,
+    "Kitchen & Dining": 77598.86,
+    "Lights & Candles": 33941.35,
+    "Other": 29721.35,
+    "Stationery & Party": 33136.1,
+    "Toys & Games": 8505.05,
+    "Total": 335663.11
+  },
+  "simulator_note": "Simulator assumes constant price elasticity per category: units scale as (price multiplier)^elasticity. Costs are held at (1 - margin). Elasticities come from historical within-product price variation and are clipped to [-4, -0.5]; low-confidence categories fall back to the pooled estimate."
+}

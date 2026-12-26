@@ -1,0 +1,996 @@
+{
+  "generated_at": "2026-12-26 14:13:06",
+  "kpis": {
+    "total_revenue": 19642692.15,
+    "total_orders": 39516,
+    "total_customers": 5852,
+    "total_products": 4877,
+    "total_units": 11187774,
+    "avg_order_value": 497.08,
+    "avg_revenue_per_customer": 2916.71,
+    "total_countries": 43,
+    "yoy_growth_pct": 3.01,
+    "yoy_window": "Jan-Nov 2011 vs Jan-Nov 2010",
+    "date_start": "2009-12-01",
+    "date_end": "2011-12-09",
+    "returning_customer_share_pct": 72.35
+  },
+  "monthly": [
+    {
+      "month": "2009-12",
+      "revenue": 797738.02,
+      "orders": 1666,
+      "customers": 951,
+      "units": 425189
+    },
+    {
+      "month": "2010-01",
+      "revenue": 612271.2,
+      "orders": 1049,
+      "customers": 701,
+      "units": 390408
+    },
+    {
+      "month": "2010-02",
+      "revenue": 537893.54,
+      "orders": 1189,
+      "customers": 771,
+      "units": 381619
+    },
+    {
+      "month": "2010-03",
+      "revenue": 761665.62,
+      "orders": 1647,
+      "customers": 1051,
+      "units": 525030
+    },
+    {
+      "month": "2010-04",
+      "revenue": 646233.18,
+      "orders": 1435,
+      "customers": 939,
+      "units": 366057
+    },
+    {
+      "month": "2010-05",
+      "revenue": 643474.28,
+      "orders": 1484,
+      "customers": 965,
+      "units": 395435
+    },
+    {
+      "month": "2010-06",
+      "revenue": 696439.47,
+      "orders": 1612,
+      "customers": 1034,
+      "units": 406197
+    },
+    {
+      "month": "2010-07",
+      "revenue": 632983.51,
+      "orders": 1507,
+      "customers": 924,
+      "units": 337548
+    },
+    {
+      "month": "2010-08",
+      "revenue": 674036.87,
+      "orders": 1402,
+      "customers": 910,
+      "units": 471930
+    },
+    {
+      "month": "2010-09",
+      "revenue": 869224.44,
+      "orders": 1789,
+      "customers": 1136,
+      "units": 583362
+    },
+    {
+      "month": "2010-10",
+      "revenue": 1094357.68,
+      "orders": 2244,
+      "customers": 1492,
+      "units": 619493
+    },
+    {
+      "month": "2010-11",
+      "revenue": 1429553.47,
+      "orders": 2719,
+      "customers": 1606,
+      "units": 724226
+    },
+    {
+      "month": "2010-12",
+      "revenue": 775572.23,
+      "orders": 1550,
+      "customers": 884,
+      "units": 357523
+    },
+    {
+      "month": "2011-01",
+      "revenue": 670361.99,
+      "orders": 1081,
+      "customers": 739,
+      "units": 386736
+    },
+    {
+      "month": "2011-02",
+      "revenue": 507783.42,
+      "orders": 1093,
+      "customers": 757,
+      "units": 282622
+    },
+    {
+      "month": "2011-03",
+      "revenue": 689708.49,
+      "orders": 1440,
+      "customers": 973,
+      "units": 376144
+    },
+    {
+      "month": "2011-04",
+      "revenue": 515354.78,
+      "orders": 1235,
+      "customers": 853,
+      "units": 307647
+    },
+    {
+      "month": "2011-05",
+      "revenue": 739914.35,
+      "orders": 1668,
+      "customers": 1054,
+      "units": 394641
+    },
+    {
+      "month": "2011-06",
+      "revenue": 737558.98,
+      "orders": 1525,
+      "customers": 990,
+      "units": 388124
+    },
+    {
+      "month": "2011-07",
+      "revenue": 688144.79,
+      "orders": 1452,
+      "customers": 946,
+      "units": 399263
+    },
+    {
+      "month": "2011-08",
+      "revenue": 724196.76,
+      "orders": 1339,
+      "customers": 933,
+      "units": 420689
+    },
+    {
+      "month": "2011-09",
+      "revenue": 1028313.8,
+      "orders": 1818,
+      "customers": 1259,
+      "units": 568698
+    },
+    {
+      "month": "2011-10",
+      "revenue": 1103310.96,
+      "orders": 2005,
+      "customers": 1361,
+      "units": 619596
+    },
+    {
+      "month": "2011-11",
+      "revenue": 1452112.69,
+      "orders": 2751,
+      "customers": 1660,
+      "units": 746951
+    },
+    {
+      "month": "2011-12",
+      "revenue": 614487.63,
+      "orders": 816,
+      "customers": 614,
+      "units": 312646
+    }
+  ],
+  "weekly_revenue": [
+    {
+      "week": "2009-12-07",
+      "revenue": 233980.37
+    },
+    {
+      "week": "2009-12-14",
+      "revenue": 251339.96
+    },
+    {
+      "week": "2009-12-21",
+      "revenue": 51653.06
+    },
+    {
+      "week": "2010-01-04",
+      "revenue": 166010.79
+    },
+    {
+      "week": "2010-01-11",
+      "revenue": 155442.98
+    },
+    {
+      "week": "2010-01-18",
+      "revenue": 145900.59
+    },
+    {
+      "week": "2010-01-25",
+      "revenue": 144916.84
+    },
+    {
+      "week": "2010-02-01",
+      "revenue": 120064.77
+    },
+    {
+      "week": "2010-02-08",
+      "revenue": 86875.71
+    },
+    {
+      "week": "2010-02-15",
+      "revenue": 170595.69
+    },
+    {
+      "week": "2010-02-22",
+      "revenue": 160357.37
+    },
+    {
+      "week": "2010-03-01",
+      "revenue": 161821.09
+    },
+    {
+      "week": "2010-03-08",
+      "revenue": 138124.58
+    },
+    {
+      "week": "2010-03-15",
+      "revenue": 164403.32
+    },
+    {
+      "week": "2010-03-22",
+      "revenue": 171646.37
+    },
+    {
+      "week": "2010-03-29",
+      "revenue": 155712.99
+    },
+    {
+      "week": "2010-04-05",
+      "revenue": 137086.83
+    },
+    {
+      "week": "2010-04-12",
+      "revenue": 141839.23
+    },
+    {
+      "week": "2010-04-19",
+      "revenue": 164713.69
+    },
+    {
+      "week": "2010-04-26",
+      "revenue": 184841.87
+    },
+    {
+      "week": "2010-05-03",
+      "revenue": 160018.47
+    },
+    {
+      "week": "2010-05-10",
+      "revenue": 168283.34
+    },
+    {
+      "week": "2010-05-17",
+      "revenue": 148058.59
+    },
+    {
+      "week": "2010-05-24",
+      "revenue": 154822.71
+    },
+    {
+      "week": "2010-05-31",
+      "revenue": 106596.85
+    },
+    {
+      "week": "2010-06-07",
+      "revenue": 210285.78
+    },
+    {
+      "week": "2010-06-14",
+      "revenue": 135945.29
+    },
+    {
+      "week": "2010-06-21",
+      "revenue": 122210.69
+    },
+    {
+      "week": "2010-06-28",
+      "revenue": 178101.47
+    },
+    {
+      "week": "2010-07-05",
+      "revenue": 150568.87
+    },
+    {
+      "week": "2010-07-12",
+      "revenue": 156575.26
+    },
+    {
+      "week": "2010-07-19",
+      "revenue": 144493.7
+    },
+    {
+      "week": "2010-07-26",
+      "revenue": 155077.77
+    },
+    {
+      "week": "2010-08-02",
+      "revenue": 125594.26
+    },
+    {
+      "week": "2010-08-09",
+      "revenue": 173503.26
+    },
+    {
+      "week": "2010-08-16",
+      "revenue": 166810.5
+    },
+    {
+      "week": "2010-08-23",
+      "revenue": 144390.79
+    },
+    {
+      "week": "2010-08-30",
+      "revenue": 139783.75
+    },
+    {
+      "week": "2010-09-06",
+      "revenue": 129772.47
+    },
+    {
+      "week": "2010-09-13",
+      "revenue": 162675.4
+    },
+    {
+      "week": "2010-09-20",
+      "revenue": 239313.56
+    },
+    {
+      "week": "2010-09-27",
+      "revenue": 306340.58
+    },
+    {
+      "week": "2010-10-04",
+      "revenue": 257571.49
+    },
+    {
+      "week": "2010-10-11",
+      "revenue": 308191.84
+    },
+    {
+      "week": "2010-10-18",
+      "revenue": 240877.44
+    },
+    {
+      "week": "2010-10-25",
+      "revenue": 212360.95
+    },
+    {
+      "week": "2010-11-01",
+      "revenue": 282024.19
+    },
+    {
+      "week": "2010-11-08",
+      "revenue": 368762.79
+    },
+    {
+      "week": "2010-11-15",
+      "revenue": 346239.63
+    },
+    {
+      "week": "2010-11-22",
+      "revenue": 296087.91
+    },
+    {
+      "week": "2010-11-29",
+      "revenue": 317175.27
+    },
+    {
+      "week": "2010-12-06",
+      "revenue": 301063.75
+    },
+    {
+      "week": "2010-12-13",
+      "revenue": 208614.1
+    },
+    {
+      "week": "2010-12-20",
+      "revenue": 85158.06
+    },
+    {
+      "week": "2011-01-03",
+      "revenue": 130274.65
+    },
+    {
+      "week": "2011-01-10",
+      "revenue": 187291.3
+    },
+    {
+      "week": "2011-01-17",
+      "revenue": 209331.26
+    },
+    {
+      "week": "2011-01-24",
+      "revenue": 120985.94
+    },
+    {
+      "week": "2011-01-31",
+      "revenue": 121348.65
+    },
+    {
+      "week": "2011-02-07",
+      "revenue": 103557.33
+    },
+    {
+      "week": "2011-02-14",
+      "revenue": 140305.11
+    },
+    {
+      "week": "2011-02-21",
+      "revenue": 145233.78
+    },
+    {
+      "week": "2011-02-28",
+      "revenue": 127588.35
+    },
+    {
+      "week": "2011-03-07",
+      "revenue": 128991.97
+    },
+    {
+      "week": "2011-03-14",
+      "revenue": 153340.36
+    },
+    {
+      "week": "2011-03-21",
+      "revenue": 144759.21
+    },
+    {
+      "week": "2011-03-28",
+      "revenue": 186550.75
+    },
+    {
+      "week": "2011-04-04",
+      "revenue": 122780.76
+    },
+    {
+      "week": "2011-04-11",
+      "revenue": 146013.11
+    },
+    {
+      "week": "2011-04-18",
+      "revenue": 138294.85
+    },
+    {
+      "week": "2011-04-25",
+      "revenue": 83375.41
+    },
+    {
+      "week": "2011-05-02",
+      "revenue": 136752.21
+    },
+    {
+      "week": "2011-05-09",
+      "revenue": 204717.07
+    },
+    {
+      "week": "2011-05-16",
+      "revenue": 210335.39
+    },
+    {
+      "week": "2011-05-23",
+      "revenue": 159463.82
+    },
+    {
+      "week": "2011-05-30",
+      "revenue": 115065.0
+    },
+    {
+      "week": "2011-06-06",
+      "revenue": 214478.31
+    },
+    {
+      "week": "2011-06-13",
+      "revenue": 186572.2
+    },
+    {
+      "week": "2011-06-20",
+      "revenue": 127368.72
+    },
+    {
+      "week": "2011-06-27",
+      "revenue": 134870.16
+    },
+    {
+      "week": "2011-07-04",
+      "revenue": 170124.54
+    },
+    {
+      "week": "2011-07-11",
+      "revenue": 132562.92
+    },
+    {
+      "week": "2011-07-18",
+      "revenue": 187781.16
+    },
+    {
+      "week": "2011-07-25",
+      "revenue": 178712.51
+    },
+    {
+      "week": "2011-08-01",
+      "revenue": 167894.34
+    },
+    {
+      "week": "2011-08-08",
+      "revenue": 169283.0
+    },
+    {
+      "week": "2011-08-15",
+      "revenue": 173145.63
+    },
+    {
+      "week": "2011-08-22",
+      "revenue": 160921.68
+    },
+    {
+      "week": "2011-08-29",
+      "revenue": 146553.76
+    },
+    {
+      "week": "2011-09-05",
+      "revenue": 187162.33
+    },
+    {
+      "week": "2011-09-12",
+      "revenue": 223863.7
+    },
+    {
+      "week": "2011-09-19",
+      "revenue": 328713.43
+    },
+    {
+      "week": "2011-09-26",
+      "revenue": 206504.25
+    },
+    {
+      "week": "2011-10-03",
+      "revenue": 310948.14
+    },
+    {
+      "week": "2011-10-10",
+      "revenue": 221268.1
+    },
+    {
+      "week": "2011-10-17",
+      "revenue": 264354.92
+    },
+    {
+      "week": "2011-10-24",
+      "revenue": 242683.19
+    },
+    {
+      "week": "2011-10-31",
+      "revenue": 292747.79
+    },
+    {
+      "week": "2011-11-07",
+      "revenue": 357706.72
+    },
+    {
+      "week": "2011-11-14",
+      "revenue": 373175.07
+    },
+    {
+      "week": "2011-11-21",
+      "revenue": 302392.22
+    },
+    {
+      "week": "2011-11-28",
+      "revenue": 309378.44
+    }
+  ],
+  "revenue_by_country": [
+    {
+      "country": "United Kingdom",
+      "revenue": 16799849.9,
+      "orders": 36184,
+      "customers": 5334,
+      "share_pct": 85.53
+    },
+    {
+      "country": "EIRE",
+      "revenue": 623414.16,
+      "orders": 581,
+      "customers": 3,
+      "share_pct": 3.17
+    },
+    {
+      "country": "Netherlands",
+      "revenue": 549773.41,
+      "orders": 216,
+      "customers": 22,
+      "share_pct": 2.8
+    },
+    {
+      "country": "Germany",
+      "revenue": 383289.0,
+      "orders": 753,
+      "customers": 107,
+      "share_pct": 1.95
+    },
+    {
+      "country": "France",
+      "revenue": 311090.29,
+      "orders": 598,
+      "customers": 93,
+      "share_pct": 1.58
+    },
+    {
+      "country": "Australia",
+      "revenue": 167800.01,
+      "orders": 89,
+      "customers": 15,
+      "share_pct": 0.85
+    },
+    {
+      "country": "Spain",
+      "revenue": 97766.75,
+      "orders": 144,
+      "customers": 38,
+      "share_pct": 0.5
+    },
+    {
+      "country": "Switzerland",
+      "revenue": 94024.59,
+      "orders": 85,
+      "customers": 22,
+      "share_pct": 0.48
+    },
+    {
+      "country": "Sweden",
+      "revenue": 86319.14,
+      "orders": 99,
+      "customers": 19,
+      "share_pct": 0.44
+    },
+    {
+      "country": "Denmark",
+      "revenue": 67422.69,
+      "orders": 42,
+      "customers": 12,
+      "share_pct": 0.34
+    },
+    {
+      "country": "Other countries",
+      "revenue": 461942.21,
+      "orders": 725,
+      "customers": 199,
+      "share_pct": 2.35
+    }
+  ],
+  "revenue_by_category": [
+    {
+      "category": "Kitchen & Dining",
+      "revenue": 5569265.2,
+      "units": 2728565,
+      "orders": 31747,
+      "share_pct": 28.35
+    },
+    {
+      "category": "Home Decor",
+      "revenue": 4272482.2,
+      "units": 1863631,
+      "orders": 30227,
+      "share_pct": 21.75
+    },
+    {
+      "category": "Stationery & Party",
+      "revenue": 2444812.63,
+      "units": 1951613,
+      "orders": 25598,
+      "share_pct": 12.45
+    },
+    {
+      "category": "Lights & Candles",
+      "revenue": 1617163.28,
+      "units": 930869,
+      "orders": 20878,
+      "share_pct": 8.23
+    },
+    {
+      "category": "Bags & Luggage",
+      "revenue": 1593071.73,
+      "units": 1008520,
+      "orders": 17862,
+      "share_pct": 8.11
+    },
+    {
+      "category": "Other",
+      "revenue": 1572293.62,
+      "units": 1306401,
+      "orders": 24338,
+      "share_pct": 8.0
+    },
+    {
+      "category": "Christmas",
+      "revenue": 983520.38,
+      "units": 638371,
+      "orders": 10178,
+      "share_pct": 5.01
+    },
+    {
+      "category": "Garden & Outdoor",
+      "revenue": 630198.77,
+      "units": 273656,
+      "orders": 13386,
+      "share_pct": 3.21
+    },
+    {
+      "category": "Toys & Games",
+      "revenue": 477980.73,
+      "units": 283303,
+      "orders": 12073,
+      "share_pct": 2.43
+    },
+    {
+      "category": "Jewellery & Accessories",
+      "revenue": 250058.87,
+      "units": 130696,
+      "orders": 6608,
+      "share_pct": 1.27
+    },
+    {
+      "category": "Bath & Beauty",
+      "revenue": 231844.74,
+      "units": 72149,
+      "orders": 7086,
+      "share_pct": 1.18
+    }
+  ],
+  "top_products": [
+    {
+      "stock_code": "22423",
+      "name": "Regency Cakestand 3 Tier",
+      "category": "Kitchen & Dining",
+      "revenue": 330590.32,
+      "units": 26478
+    },
+    {
+      "stock_code": "85123A",
+      "name": "White Hanging Heart T-Light Holder",
+      "category": "Lights & Candles",
+      "revenue": 257546.2,
+      "units": 94142
+    },
+    {
+      "stock_code": "23843",
+      "name": "Paper Craft , Little Birdie",
+      "category": "Stationery & Party",
+      "revenue": 168469.6,
+      "units": 80995
+    },
+    {
+      "stock_code": "47566",
+      "name": "Party Bunting",
+      "category": "Stationery & Party",
+      "revenue": 148318.28,
+      "units": 28200
+    },
+    {
+      "stock_code": "85099B",
+      "name": "Jumbo Bag Red Retrospot",
+      "category": "Bags & Luggage",
+      "revenue": 145961.83,
+      "units": 77280
+    },
+    {
+      "stock_code": "84879",
+      "name": "Assorted Colour Bird Ornament",
+      "category": "Home Decor",
+      "revenue": 129324.49,
+      "units": 80082
+    },
+    {
+      "stock_code": "22086",
+      "name": "Paper Chain Kit 50'S Christmas",
+      "category": "Christmas",
+      "revenue": 117760.29,
+      "units": 35084
+    },
+    {
+      "stock_code": "23166",
+      "name": "Medium Ceramic Top Storage Jar",
+      "category": "Kitchen & Dining",
+      "revenue": 81700.92,
+      "units": 78033
+    },
+    {
+      "stock_code": "79321",
+      "name": "Chilli Lights",
+      "category": "Lights & Candles",
+      "revenue": 80540.88,
+      "units": 15841
+    },
+    {
+      "stock_code": "84347",
+      "name": "Rotating Silver Angels T-Light Hldr",
+      "category": "Christmas",
+      "revenue": 71300.4,
+      "units": 31409
+    },
+    {
+      "stock_code": "85099F",
+      "name": "Jumbo Bag Strawberry",
+      "category": "Bags & Luggage",
+      "revenue": 67985.77,
+      "units": 36860
+    },
+    {
+      "stock_code": "23084",
+      "name": "Rabbit Night Light",
+      "category": "Lights & Candles",
+      "revenue": 66870.03,
+      "units": 30739
+    }
+  ],
+  "revenue_by_weekday": [
+    {
+      "day": "Mon",
+      "revenue": 3416199.72,
+      "orders": 6245
+    },
+    {
+      "day": "Tue",
+      "revenue": 3879933.63,
+      "orders": 7147
+    },
+    {
+      "day": "Wed",
+      "revenue": 3375097.71,
+      "orders": 7115
+    },
+    {
+      "day": "Thu",
+      "revenue": 4010016.71,
+      "orders": 8167
+    },
+    {
+      "day": "Fri",
+      "revenue": 3166467.22,
+      "orders": 5988
+    },
+    {
+      "day": "Sat",
+      "revenue": 9803.05,
+      "orders": 30
+    },
+    {
+      "day": "Sun",
+      "revenue": 1785174.11,
+      "orders": 4824
+    }
+  ],
+  "revenue_by_hour": [
+    {
+      "hour": 0,
+      "revenue": 0.0
+    },
+    {
+      "hour": 1,
+      "revenue": 0.0
+    },
+    {
+      "hour": 2,
+      "revenue": 0.0
+    },
+    {
+      "hour": 3,
+      "revenue": 0.0
+    },
+    {
+      "hour": 4,
+      "revenue": 0.0
+    },
+    {
+      "hour": 5,
+      "revenue": 0.0
+    },
+    {
+      "hour": 6,
+      "revenue": 4.25
+    },
+    {
+      "hour": 7,
+      "revenue": 75029.57
+    },
+    {
+      "hour": 8,
+      "revenue": 521950.2
+    },
+    {
+      "hour": 9,
+      "revenue": 1704409.0
+    },
+    {
+      "hour": 10,
+      "revenue": 2508693.2
+    },
+    {
+      "hour": 11,
+      "revenue": 2423241.84
+    },
+    {
+      "hour": 12,
+      "revenue": 2785112.12
+    },
+    {
+      "hour": 13,
+      "revenue": 2479858.07
+    },
+    {
+      "hour": 14,
+      "revenue": 2216271.7
+    },
+    {
+      "hour": 15,
+      "revenue": 2228494.89
+    },
+    {
+      "hour": 16,
+      "revenue": 1457390.79
+    },
+    {
+      "hour": 17,
+      "revenue": 814827.9
+    },
+    {
+      "hour": 18,
+      "revenue": 263051.12
+    },
+    {
+      "hour": 19,
+      "revenue": 125469.61
+    },
+    {
+      "hour": 20,
+      "revenue": 38887.89
+    },
+    {
+      "hour": 21,
+      "revenue": 0.0
+    },
+    {
+      "hour": 22,
+      "revenue": 0.0
+    },
+    {
+      "hour": 23,
+      "revenue": 0.0
+    }
+  ],
+  "quality": {
+    "rows_raw": 1067371,
+    "duplicates_removed": 34335,
+    "invalid_date_removed": 0,
+    "cancelled_removed": 19104,
+    "non_product_removed": 4790,
+    "nonpositive_qty_removed": 3362,
+    "nonpositive_price_removed": 2566,
+    "rows_clean": 1003214,
+    "missing_customer_rows_clean": 226637,
+    "missing_customer_revenue_share_pct": 13.1
+  }
+}

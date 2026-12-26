@@ -1,0 +1,14 @@
+# Local environment / build caches
+.venv/
+__pycache__/
+*.pyc
+frontend/node_modules/
+frontend/tsconfig.tsbuildinfo
+frontend/.gstack/
+backend/uvicorn.*.log
+
+# Raw dataset download (fetch it again with: .\pipeline.ps1 -Download)
+data/raw/
+
+# Note: frontend/dist/ IS committed so the app can be served with just Python.
+# Rebuild it any time with: .\run.ps1 -Build
