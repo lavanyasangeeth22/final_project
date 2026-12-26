@@ -7,11 +7,20 @@ React (Vite + TypeScript + Recharts) dashboard.
 
 ![Overview dashboard](docs/screenshots/01-overview.png)
 
+> **Project documentation:** start with [docs/README.md](docs/README.md). The
+> [Project Handbook](docs/PROJECT_HANDBOOK.md) covers requirements, setup, architecture, configuration,
+> data, models, API, frontend, QA, security and maintenance. The [Status & Roadmap](docs/STATUS.md)
+> tracks what is done and what is next, the [Runbook](docs/RUNBOOK.md) covers operations and
+> troubleshooting, and the [Phase 1 Specification](docs/PHASE_1_SPEC.md) describes the approved
+> bring-your-own-data upgrade (not implemented yet).
+
 ---
 
 ## 1. Quick start (Windows)
 
-**Requirements:** Python 3.12+ (with the `py` launcher) and Node.js 20+ on PATH.
+**Requirements:** Python 3.11+ (`py` launcher or `python` on PATH; tested on Python 3.11.0) and
+Node.js 20+ on PATH (tested on Node 26 / npm 11). PowerShell 5.1+ on Windows 10/11; manual commands
+for macOS/Linux are in the [Runbook](docs/RUNBOOK.md#3-fresh-machine-setup).
 
 | How | What it does |
 | --- | --- |
@@ -20,7 +29,8 @@ React (Vite + TypeScript + Recharts) dashboard.
 | `.\run.ps1 -Build` | Force a fresh `npm run build` before serving |
 
 On the first run `run.ps1` creates `.venv`, installs `backend/requirements.txt`, runs `npm install`
-and builds the dashboard. After that the app starts in seconds.
+if `frontend/node_modules` is missing, and builds the dashboard when `frontend/dist/index.html` is
+missing or `-Build` is passed. After that the app starts in seconds.
 
 > If PowerShell blocks local scripts (`running scripts is disabled on this system`), use
 > `powershell -ExecutionPolicy Bypass -File .\run.ps1` or simply double-click `run.bat`. The same
@@ -385,7 +395,13 @@ Project_retailpulse/
 ├─ data/
 │  ├─ raw/                                       UCI dataset (xlsx)
 │  └─ processed/                                 cleaned parquet tables + eda_summary.json
-├─ docs/screenshots/                             images used in this README
+├─ docs/
+│  ├─ README.md                                  documentation hub
+│  ├─ PROJECT_HANDBOOK.md                        master project reference
+│  ├─ STATUS.md                                  done / in progress / next + decisions
+│  ├─ RUNBOOK.md                                 run, rebuild, troubleshoot, deploy
+│  ├─ PHASE_1_SPEC.md                            approved bring-your-own-data specification
+│  └─ screenshots/                               images used in this README
 └─ models/, reports/                             reserved (empty)
 ```
 
@@ -476,8 +492,13 @@ Project_retailpulse/
 
 - Random seed 42 for K-Means and train/test splits; temporal holdout for the forecast; stratified
   split for churn/CLV.
-- Environment used: Windows 11, Python 3.12 (`.venv`), Node 26 / npm 11; pinned Python packages in
+- Environment used: Windows 11, Python 3.11.0 (`.venv`; dependency pins recorded on 3.12 in
+  `requirements.txt`), Node 26.1.0 / npm 11.13.0; pinned Python packages in
   `backend/requirements.txt`.
 - Full pipeline runtime: roughly several minutes (the Excel parsing of 1.07M rows dominates);
-  serving the app is instant because the API loads cached artifacts.
-- Not a git repository (no commits); `.gitignore` is included for when the project is pushed.
+  serving the app is instant because the API loads cached artifacts. Restart the backend after a
+  pipeline run so the in-memory caches reload.
+- Git repository: `main` tracks `origin` at
+  <https://github.com/lavanyasangeeth22/final_project>. Processed data, model artifacts and
+  `frontend/dist` are committed; `data/raw/` and `.env` are git-ignored. See the
+  [documentation index](docs/README.md) for the full handover and contribution guide.
