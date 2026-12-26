@@ -16,7 +16,7 @@ export function ChartTooltip({ active, payload, label, formatter, labelFormatter
       {title !== undefined && <div className="chart-tip-title">{title}</div>}
       {rows.map((r: any, i: number) => (
         <div className="chart-tip-row" key={i}>
-          <span className="chart-tip-dot" style={{ background: r.p.color ?? r.p.fill ?? r.p.stroke ?? "#2dd4bf" }} />
+          <span className="chart-tip-dot" style={{ background: r.p.color ?? r.p.fill ?? r.p.stroke ?? "#3B9181" }} />
           <span className="chart-tip-name">{r.p.name}</span>
           <span className="chart-tip-val">{r.text}</span>
         </div>
@@ -132,7 +132,7 @@ export function Pill({
   return <span className={`pill pill-${tone}`}>{children}</span>;
 }
 
-export function Bar({ value, color = "#2dd4bf", height = 6 }: { value: number; color?: string; height?: number }) {
+export function Bar({ value, color = "#3B9181", height = 6 }: { value: number; color?: string; height?: number }) {
   return (
     <div className="mini-bar" style={{ height }}>
       <div

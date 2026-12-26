@@ -447,8 +447,8 @@ def build_segments() -> pd.DataFrame:
 
     total_rev = float(cust["monetary"].sum())
     palette = {
-        "Champions": "#14b8a6", "Loyal Customers": "#38bdf8", "New & Promising": "#a78bfa",
-        "At Risk": "#f59e0b", "Occasional / Regulars": "#64748b", "Hibernating": "#f43f5e",
+        "Champions": "#4734F6", "Loyal Customers": "#3B9181", "New & Promising": "#8B5CF6",
+        "At Risk": "#F8AF1C", "Occasional / Regulars": "#3B82F6", "Hibernating": "#F43F5E",
     }
 
     segments = []
@@ -473,7 +473,7 @@ def build_segments() -> pd.DataFrame:
             "r_score": round(float(g["r_score"].mean()), 2),
             "f_score": round(float(g["f_score"].mean()), 2),
             "m_score": round(float(g["m_score"].mean()), 2),
-            "color": palette.get(base, "#94a3b8"),
+            "color": palette.get(base, "#B4BDCA"),
         })
     segments.sort(key=lambda s: s["revenue"], reverse=True)
 

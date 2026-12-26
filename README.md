@@ -311,7 +311,7 @@ profit  = revenue − (base_weekly_revenue × weeks × (1 − margin)) × m^ε
 ```
 ┌──────────────────────────────────────────────────────────────────────┐
 │  React 18 + TypeScript + Vite + Recharts   (frontend/)              │
-│  6 pages · shared API/formatting hooks · dark responsive design     │
+│  6 pages · shared API/formatting hooks · light glass UI design      │
 └───────────────────────────────┬──────────────────────────────────────┘
                                 │  /api/*  (JSON)
 ┌───────────────────────────────▼──────────────────────────────────────┐
@@ -345,9 +345,10 @@ Project_retailpulse/
 │  └─ artifacts/                                 model outputs served by the API
 ├─ frontend/
 │  ├─ src/pages/                                 Overview, Forecast, Segments, ChurnClv, Simulator, Insights
-│  ├─ src/components/                            Layout (sidebar/topbar), UI primitives (cards, charts, pills…)
+│  ├─ src/components/                            Layout (icon rail + pill tabs), UI primitives (cards, charts, pills…)
 │  ├─ src/api.ts, types.ts, format.ts            data hooks & formatting helpers
-│  ├─ src/styles.css                             complete theme + responsive breakpoints
+│  ├─ src/styles.css                             light glass theme + responsive breakpoints
+│  ├─ public/fonts/                              bundled Plus Jakarta Sans (woff2, offline)
 │  └─ dist/                                      production build served by FastAPI
 ├─ data/
 │  ├─ raw/                                       UCI dataset (xlsx)

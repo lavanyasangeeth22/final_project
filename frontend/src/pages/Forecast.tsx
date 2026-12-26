@@ -157,11 +157,11 @@ export default function ForecastPage() {
         }
         footer={
           <div className="legend-inline">
-            <span><i className="swatch" style={{ background: "#2dd4bf" }} /> Actual</span>
-            <span><i className="swatch dashed" style={{ borderColor: "#f59e0b" }} /> Holdout prediction</span>
-            <span><i className="swatch" style={{ background: "#818cf8" }} /> Future forecast</span>
-            <span><i className="swatch band" style={{ background: "rgba(129,140,248,0.3)" }} /> 80% prediction band</span>
-            <span><i className="swatch dashed" style={{ borderColor: "#64748b" }} /> Holdout split</span>
+            <span><i className="swatch" style={{ background: "#3B9181" }} /> Actual</span>
+            <span><i className="swatch dashed" style={{ borderColor: "#F8AF1C" }} /> Holdout prediction</span>
+            <span><i className="swatch" style={{ background: "#4734F6" }} /> Future forecast</span>
+            <span><i className="swatch band" style={{ background: "rgba(71,52,246,0.3)" }} /> 80% prediction band</span>
+            <span><i className="swatch dashed" style={{ borderColor: "#646A78" }} /> Holdout split</span>
           </div>
         }
       >
@@ -169,21 +169,21 @@ export default function ForecastPage() {
           <ComposedChart data={chartData} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
             <defs>
               <linearGradient id="actualFill" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#2dd4bf" stopOpacity={0.18} />
-                <stop offset="100%" stopColor="#2dd4bf" stopOpacity={0.0} />
+                <stop offset="0%" stopColor="#3B9181" stopOpacity={0.18} />
+                <stop offset="100%" stopColor="#3B9181" stopOpacity={0.0} />
               </linearGradient>
             </defs>
-            <CartesianGrid stroke="rgba(148,163,184,0.10)" vertical={false} />
+            <CartesianGrid stroke="rgba(22,18,16,0.07)" vertical={false} />
             <XAxis
               dataKey="week"
               tickFormatter={weekLabel}
-              tick={{ fill: "#8494ad", fontSize: 11 }}
+              tick={{ fill: "#8A90A0", fontSize: 11 }}
               axisLine={false}
               tickLine={false}
               minTickGap={44}
             />
             <YAxis
-              tick={{ fill: "#8494ad", fontSize: 11 }}
+              tick={{ fill: "#8A90A0", fontSize: 11 }}
               axisLine={false}
               tickLine={false}
               tickFormatter={(v) => `£${gbpCompact(v).replace("£", "")}`}
@@ -200,14 +200,14 @@ export default function ForecastPage() {
                   }}
                 />
               }
-              cursor={{ stroke: "rgba(148,163,184,0.35)", strokeDasharray: "4 4" }}
+              cursor={{ stroke: "#B4BDCA", strokeDasharray: "4 4" }}
             />
-            <Area type="monotone" dataKey="actual" name="Actual" stroke="#2dd4bf" strokeWidth={2.2} fill="url(#actualFill)" dot={false} connectNulls={false} />
+            <Area type="monotone" dataKey="actual" name="Actual" stroke="#3B9181" strokeWidth={2.2} fill="url(#actualFill)" dot={false} connectNulls={false} />
             <Area stackId="band" dataKey="lower" stroke="none" fill="none" fillOpacity={0} legendType="none" tooltipType="none" />
-            <Area stackId="band" dataKey="band" name="80% band" stroke="none" fill="#818cf8" fillOpacity={0.2} legendType="none" tooltipType="none" />
-            <Line type="monotone" dataKey="holdoutPred" name="Holdout prediction" stroke="#f59e0b" strokeWidth={2.2} strokeDasharray="6 4" dot={false} connectNulls={false} />
-            <Line type="monotone" dataKey="forecast" name="Forecast" stroke="#818cf8" strokeWidth={2.6} dot={false} connectNulls={false} />
-            <ReferenceLine x={holdoutStart} stroke="#64748b" strokeDasharray="4 4" label={{ value: "Backtest start", position: "insideTopLeft", fill: "#94a3b8", fontSize: 11 }} />
+            <Area stackId="band" dataKey="band" name="80% band" stroke="none" fill="#4734F6" fillOpacity={0.2} legendType="none" tooltipType="none" />
+            <Line type="monotone" dataKey="holdoutPred" name="Holdout prediction" stroke="#F8AF1C" strokeWidth={2.2} strokeDasharray="6 4" dot={false} connectNulls={false} />
+            <Line type="monotone" dataKey="forecast" name="Forecast" stroke="#4734F6" strokeWidth={2.6} dot={false} connectNulls={false} />
+            <ReferenceLine x={holdoutStart} stroke="#646A78" strokeDasharray="4 4" label={{ value: "Backtest start", position: "insideTopLeft", fill: "#B4BDCA", fontSize: 11 }} />
           </ComposedChart>
         </ResponsiveContainer>
       </ChartCard>
@@ -302,7 +302,7 @@ export default function ForecastPage() {
                     className="imp-fill"
                     style={{
                       width: `${(f.importance_pct / data.feature_importance[0].importance_pct) * 100}%`,
-                      background: i < 3 ? "linear-gradient(90deg,#2dd4bf,#38bdf8)" : "rgba(129,140,248,0.8)",
+                      background: i < 3 ? "linear-gradient(90deg,#3B9181,#3B82F6)" : "rgba(71,52,246,0.8)",
                     }}
                   />
                 </div>
@@ -324,7 +324,7 @@ export default function ForecastPage() {
                       className="hbar-fill"
                       style={{
                         width: `${Math.max(3, (p.wmape / maxSeriesWmape) * 100)}%`,
-                        background: p.name === "Total" ? "linear-gradient(90deg,#2dd4bf,#38bdf8)" : p.wmape < 25 ? "rgba(129,140,248,0.8)" : "rgba(245,158,11,0.8)",
+                        background: p.name === "Total" ? "linear-gradient(90deg,#3B9181,#3B82F6)" : p.wmape < 25 ? "rgba(71,52,246,0.8)" : "rgba(248,175,28,0.8)",
                       }}
                     />
                   </div>

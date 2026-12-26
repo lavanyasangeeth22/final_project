@@ -40,7 +40,7 @@ export default function SegmentsPage() {
   const chatty = segments.find((s) => s.name === "Champions");
   const atRisk = segments.find((s) => s.name === "At Risk");
   const chartSegs = ["Champions", "Loyal Customers", "New & Promising", "At Risk", "Occasional / Regulars", "Hibernating"];
-  const segColor = (name: string) => segments.find((s) => s.name === name)?.color ?? "#94a3b8";
+  const segColor = (name: string) => segments.find((s) => s.name === name)?.color ?? "#B4BDCA";
   const chartTicksX = [1, 2, 5, 10, 25, 50, 100, 200];
 
   return (
@@ -215,7 +215,7 @@ export default function SegmentsPage() {
       >
         <ResponsiveContainer width="100%" height={380}>
           <ScatterChart margin={{ top: 12, right: 18, left: 0, bottom: 8 }}>
-            <CartesianGrid stroke="rgba(148,163,184,0.10)" />
+            <CartesianGrid stroke="rgba(22,18,16,0.07)" />
             <XAxis
               type="number"
               dataKey="frequency"
@@ -224,21 +224,21 @@ export default function SegmentsPage() {
               domain={[1, 200]}
               ticks={chartTicksX}
               tickFormatter={(v) => `${v}`}
-              tick={{ fill: "#8494ad", fontSize: 11 }}
+              tick={{ fill: "#8A90A0", fontSize: 11 }}
               axisLine={false}
               tickLine={false}
-              label={{ value: "Order frequency (log scale)", position: "insideBottom", offset: -2, fill: "#64748b", fontSize: 11 }}
+              label={{ value: "Order frequency (log scale)", position: "insideBottom", offset: -2, fill: "#646A78", fontSize: 11 }}
             />
             <YAxis
               type="number"
               dataKey="recency_days"
               name="Days since last order"
               domain={[0, 800]}
-              tick={{ fill: "#8494ad", fontSize: 11 }}
+              tick={{ fill: "#8A90A0", fontSize: 11 }}
               axisLine={false}
               tickLine={false}
               width={44}
-              label={{ value: "Recency (days)", angle: -90, position: "insideLeft", fill: "#64748b", fontSize: 11 }}
+              label={{ value: "Recency (days)", angle: -90, position: "insideLeft", fill: "#646A78", fontSize: 11 }}
             />
             <ZAxis type="number" dataKey="monetary" range={[24, 420]} name="Monetary value" />
             <Tooltip
@@ -318,13 +318,13 @@ export default function SegmentsPage() {
           <ChartCard title="Choosing k" subtitle="Silhouette score by number of clusters">
             <ResponsiveContainer width="100%" height={172}>
               <BarChart data={data.silhouette_by_k} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
-                <CartesianGrid stroke="rgba(148,163,184,0.10)" vertical={false} />
-                <XAxis dataKey="k" tick={{ fill: "#8494ad", fontSize: 12 }} axisLine={false} tickLine={false} tickFormatter={(v) => `k=${v}`} />
-                <YAxis domain={[0.25, 0.45]} tick={{ fill: "#8494ad", fontSize: 11 }} axisLine={false} tickLine={false} />
-                <Tooltip content={<ChartTooltip formatter={(v: number) => v.toFixed(3)} />} cursor={{ fill: "rgba(148,163,184,0.07)" }} />
+                <CartesianGrid stroke="rgba(22,18,16,0.07)" vertical={false} />
+                <XAxis dataKey="k" tick={{ fill: "#8A90A0", fontSize: 12 }} axisLine={false} tickLine={false} tickFormatter={(v) => `k=${v}`} />
+                <YAxis domain={[0.25, 0.45]} tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} />
+                <Tooltip content={<ChartTooltip formatter={(v: number) => v.toFixed(3)} />} cursor={{ fill: "rgba(71,52,246,0.05)" }} />
                 <Bar dataKey="silhouette" name="Silhouette" radius={[6, 6, 0, 0]} maxBarSize={42}>
                   {data.silhouette_by_k.map((d) => (
-                    <Cell key={d.k} fill={d.k === data.k ? "#2dd4bf" : "rgba(129,140,248,0.55)"} />
+                    <Cell key={d.k} fill={d.k === data.k ? "#3B9181" : "rgba(71,52,246,0.55)"} />
                   ))}
                 </Bar>
               </BarChart>

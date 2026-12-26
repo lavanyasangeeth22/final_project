@@ -1,13 +1,13 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import {
-  Activity,
   BrainCircuit,
   CalendarRange,
   Database,
   LayoutDashboard,
   Menu,
   SlidersHorizontal,
+  Sparkles,
   TrendingUp,
   UserMinus,
   Users,
@@ -15,12 +15,12 @@ import {
 } from "lucide-react";
 
 const NAV = [
-  { to: "/", label: "Overview", icon: LayoutDashboard, end: true, hint: "KPIs & retail trends" },
-  { to: "/forecast", label: "Demand Forecast", icon: TrendingUp, hint: "8-week revenue outlook" },
-  { to: "/segments", label: "Customer Segments", icon: Users, hint: "RFM + K-Means" },
-  { to: "/churn-clv", label: "Churn & CLV", icon: UserMinus, hint: "Risk scores & value" },
-  { to: "/simulator", label: "Decision Simulator", icon: SlidersHorizontal, hint: "Pricing & targeting" },
-  { to: "/insights", label: "Model Insights", icon: BrainCircuit, hint: "Validation & methods" },
+  { to: "/", label: "Overview", short: "Overview", icon: LayoutDashboard, end: true },
+  { to: "/forecast", label: "Demand Forecast", short: "Forecast", icon: TrendingUp },
+  { to: "/segments", label: "Customer Segments", short: "Segments", icon: Users },
+  { to: "/churn-clv", label: "Churn & CLV", short: "Churn & CLV", icon: UserMinus },
+  { to: "/simulator", label: "Decision Simulator", short: "Simulator", icon: SlidersHorizontal },
+  { to: "/insights", label: "Model Insights", short: "Insights", icon: BrainCircuit },
 ];
 
 const TITLES: Record<string, { title: string; subtitle: string }> = {
@@ -32,90 +32,139 @@ const TITLES: Record<string, { title: string; subtitle: string }> = {
   "/insights": { title: "Model Insights", subtitle: "How the models were built, validated and where their limits are" },
 };
 
+function BrandMark() {
+  return (
+    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="rpGrad" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+          <stop stopColor="#4734F6" />
+          <stop offset="1" stopColor="#3B82F6" />
+        </linearGradient>
+      </defs>
+      <rect x="3" y="9" width="4.6" height="12" rx="2.3" fill="url(#rpGrad)" />
+      <rect x="9.7" y="3" width="4.6" height="18" rx="2.3" fill="url(#rpGrad)" />
+      <rect x="16.4" y="12" width="4.6" height="9" rx="2.3" fill="url(#rpGrad)" />
+    </svg>
+  );
+}
+
 export default function Layout() {
   const loc = useLocation();
   const [open, setOpen] = useState(false);
+  const tabsRef = useRef<HTMLElement | null>(null);
   const meta = TITLES[loc.pathname] ?? { title: "RetailPulse", subtitle: "" };
 
   useEffect(() => {
     setOpen(false);
     window.scrollTo({ top: 0 });
+    // keep the active pill visible when the tab strip is horizontally scrollable
+    const active = tabsRef.current?.querySelector<HTMLElement>(".top-tab.active");
+    if (active && tabsRef.current) {
+      const strip = tabsRef.current;
+      const left = active.offsetLeft - strip.clientWidth / 2 + active.clientWidth / 2;
+      strip.scrollTo({ left: Math.max(0, left), behavior: "smooth" });
+    }
   }, [loc.pathname]);
 
   return (
     <div className={`app-shell ${open ? "nav-open" : ""}`}>
-      <aside className="sidebar">
-        <div className="brand">
-          <div className="brand-mark">
-            <Activity size={20} strokeWidth={2.4} />
-          </div>
-          <div>
-            <div className="brand-name">RetailPulse</div>
-            <div className="brand-sub">Retail Analytics Platform</div>
-          </div>
-          <button className="icon-btn sidebar-close" onClick={() => setOpen(false)} aria-label="Close navigation">
-            <X size={18} />
-          </button>
-        </div>
-
-        <nav className="nav">
-          <div className="nav-section">Workspace</div>
-          {NAV.map((item) => {
-            const Icon = item.icon;
-            return (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.end}
-                className={({ isActive }) => `nav-item ${isActive ? "active" : ""}`}
-              >
-                <Icon size={18} />
-                <span className="nav-text">
-                  <span className="nav-label">{item.label}</span>
-                  <span className="nav-hint">{item.hint}</span>
-                </span>
-              </NavLink>
-            );
-          })}
-        </nav>
-
-        <div className="sidebar-foot">
-          <div className="src-card">
-            <div className="src-row">
-              <Database size={14} />
-              <span>Data source</span>
-            </div>
-            <div className="src-name">UCI Online Retail II</div>
-            <div className="src-meta">
-              <CalendarRange size={12} /> Dec 2009 – Dec 2011 · 1.0M clean lines
-            </div>
-          </div>
-          <div className="sidebar-version">RetailPulse v1.0 · Business Analytics project</div>
-        </div>
-      </aside>
-
-      <div className="nav-backdrop" onClick={() => setOpen(false)} />
-
-      <div className="main">
-        <header className="topbar">
-          <div className="topbar-left">
-            <button className="icon-btn menu-btn" onClick={() => setOpen(true)} aria-label="Open navigation">
-              <Menu size={20} />
+      <div className="app-frame">
+        <aside className="rail" aria-label="Primary navigation">
+          <div className="rail-top">
+            <NavLink to="/" className="rail-logo" aria-label="RetailPulse home" onClick={() => setOpen(false)}>
+              <BrandMark />
+              <span className="rail-brand-name">RetailPulse</span>
+            </NavLink>
+            <button className="rail-close" onClick={() => setOpen(false)} aria-label="Close navigation">
+              <X size={17} />
             </button>
-            <div>
-              <h1 className="page-title">{meta.title}</h1>
-              <p className="page-subtitle">{meta.subtitle}</p>
+          </div>
+
+          <nav className="rail-nav">
+            {NAV.map((item) => {
+              const Icon = item.icon;
+              return (
+                <NavLink
+                  key={item.to}
+                  to={item.to}
+                  end={item.end}
+                  title={item.label}
+                  aria-label={item.label}
+                  className={({ isActive }) => `rail-item ${isActive ? "active" : ""}`}
+                  onClick={() => setOpen(false)}
+                >
+                  <span className="rail-icon">
+                    <Icon size={19} strokeWidth={1.9} />
+                  </span>
+                  <span className="rail-label">{item.label}</span>
+                </NavLink>
+              );
+            })}
+          </nav>
+
+          <div className="rail-foot">
+            <span className="rail-static" title="UCI Online Retail II · 1.0M clean lines" aria-hidden="true">
+              <Database size={18} strokeWidth={1.9} />
+            </span>
+            <div className="rail-meta">
+              <strong>UCI Online Retail II</strong>
+              <span>Dec 2009 – Dec 2011 · 1.0M clean lines</span>
+              <span>RetailPulse v1.0 · Business Analytics</span>
             </div>
           </div>
-          <div className="topbar-right">
-            <span className="live-pill">
-              <span className="live-dot" /> Models trained · snapshot current
-            </span>
-          </div>
-        </header>
-        <main className="content">
-          <Outlet />
-        </main>
+        </aside>
+
+        <button className="nav-backdrop" aria-label="Close navigation" onClick={() => setOpen(false)} />
+
+        <div className="main">
+          <header className="topbar">
+            <button className="menu-btn icon-btn" onClick={() => setOpen(true)} aria-label="Open navigation">
+              <Menu size={19} />
+            </button>
+
+            <nav className="top-tabs" ref={tabsRef} aria-label="Pages">
+              {NAV.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    end={item.end}
+                    className={({ isActive }) => `top-tab ${isActive ? "active" : ""}`}
+                  >
+                    <Icon size={15} strokeWidth={2} />
+                    <span>{item.short}</span>
+                  </NavLink>
+                );
+              })}
+            </nav>
+
+            <div className="topbar-right">
+              <span className="top-pill range-pill">
+                <CalendarRange size={14} /> Dec 2009 – Dec 2011
+              </span>
+              <span className="live-pill" title="Backend serving trained model artifacts">
+                <span className="live-dot" /> Models trained · snapshot current
+              </span>
+              <NavLink to="/insights" className="round-btn" aria-label="Model notes & methods" title="Model notes & methods">
+                <Sparkles size={17} strokeWidth={1.9} />
+              </NavLink>
+            </div>
+          </header>
+
+          <main className="content">
+            <div className="page-head">
+              <div className="page-head-text">
+                <h1 className="page-title">{meta.title}</h1>
+                <p className="page-subtitle">{meta.subtitle}</p>
+              </div>
+              <div className="page-orb" aria-hidden="true">
+                <span className="orb-core" />
+              </div>
+            </div>
+            <Outlet />
+          </main>
+        </div>
       </div>
     </div>
   );

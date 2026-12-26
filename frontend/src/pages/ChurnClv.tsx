@@ -38,10 +38,10 @@ import {
 } from "../components/ui";
 
 const BAND_META: Record<string, { color: string; tone: string; desc: string }> = {
-  Low: { color: "#34d399", tone: "good", desc: "churn prob < 25%" },
-  Medium: { color: "#38bdf8", tone: "info", desc: "25% – 50%" },
-  High: { color: "#f59e0b", tone: "warn", desc: "50% – 75%" },
-  Critical: { color: "#fb7185", tone: "bad", desc: "≥ 75%" },
+  Low: { color: "#2FB574", tone: "good", desc: "churn prob < 25%" },
+  Medium: { color: "#3B82F6", tone: "info", desc: "25% – 50%" },
+  High: { color: "#F8AF1C", tone: "warn", desc: "50% – 75%" },
+  Critical: { color: "#F43F5E", tone: "bad", desc: "≥ 75%" },
 };
 
 function riskTone(p: number): "good" | "info" | "warn" | "bad" {
@@ -84,12 +84,12 @@ export default function ChurnClvPage() {
 
   const segClv = [...clv.segment_clv];
   const segPalette: Record<string, string> = {
-    Champions: "#14b8a6",
-    "Loyal Customers": "#38bdf8",
-    "New & Promising": "#a78bfa",
-    "At Risk": "#f59e0b",
-    "Occasional / Regulars": "#818cf8",
-    Hibernating: "#f43f5e",
+    Champions: "#3B9181",
+    "Loyal Customers": "#3B82F6",
+    "New & Promising": "#8B5CF6",
+    "At Risk": "#F8AF1C",
+    "Occasional / Regulars": "#4734F6",
+    Hibernating: "#F43F5E",
   };
 
   return (
@@ -161,19 +161,25 @@ export default function ChurnClvPage() {
         <ChartCard title="Churn model comparison" subtitle="Holdout set (20% stratified split, n = 848) · higher AUC / PR-AUC is better">
           <ResponsiveContainer width="100%" height={230}>
             <BarChart data={churnRows} margin={{ top: 8, right: 8, left: -12, bottom: 0 }} barGap={4}>
-              <CartesianGrid stroke="rgba(148,163,184,0.10)" vertical={false} />
-              <XAxis dataKey="name" tick={{ fill: "#b6c2d4", fontSize: 12 }} axisLine={false} tickLine={false} />
-              <YAxis domain={[0, 1]} tick={{ fill: "#8494ad", fontSize: 11 }} axisLine={false} tickLine={false} />
-              <Tooltip content={<ChartTooltip formatter={(v: number) => v.toFixed(4)} />} cursor={{ fill: "rgba(148,163,184,0.07)" }} />
-              <Legend wrapperStyle={{ fontSize: 12, color: "#94a3b8" }} />
+              <CartesianGrid stroke="rgba(22,18,16,0.07)" vertical={false} />
+              <XAxis dataKey="name" tick={{ fill: "#646A78", fontSize: 12 }} axisLine={false} tickLine={false} />
+              <YAxis domain={[0, 1]} tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} />
+              <Tooltip content={<ChartTooltip formatter={(v: number) => v.toFixed(4)} />} cursor={{ fill: "rgba(71,52,246,0.05)" }} />
+              <Legend
+                payload={[
+                  { value: "ROC-AUC (best: teal)", type: "square", color: "#4734F6" },
+                  { value: "PR-AUC (best: amber)", type: "square", color: "#F8AF1C" },
+                ]}
+                wrapperStyle={{ fontSize: 12, color: "#646A78" }}
+              />
               <Bar dataKey="roc_auc" name="ROC-AUC" radius={[5, 5, 0, 0]} maxBarSize={38}>
                 {churnRows.map((r, i) => (
-                  <Cell key={i} fill={r.isBest ? "#2dd4bf" : "rgba(129,140,248,0.65)"} />
+                  <Cell key={i} fill={r.isBest ? "#3B9181" : "rgba(71,52,246,0.65)"} />
                 ))}
               </Bar>
               <Bar dataKey="pr_auc" name="PR-AUC" radius={[5, 5, 0, 0]} maxBarSize={38}>
                 {churnRows.map((r, i) => (
-                  <Cell key={i} fill={r.isBest ? "#f59e0b" : "rgba(245,158,11,0.4)"} />
+                  <Cell key={i} fill={r.isBest ? "#F8AF1C" : "rgba(248,175,28,0.4)"} />
                 ))}
               </Bar>
             </BarChart>
@@ -213,13 +219,13 @@ export default function ChurnClvPage() {
         <ChartCard title="Is the churn probability calibrated?" subtitle="Holdout test customers grouped into 5 equal bins by predicted risk · predicted vs actual churn rate">
           <ResponsiveContainer width="100%" height={250}>
             <BarChart data={calibrationRows} margin={{ top: 8, right: 8, left: -8, bottom: 0 }} barGap={4}>
-              <CartesianGrid stroke="rgba(148,163,184,0.10)" vertical={false} />
-              <XAxis dataKey="label" tick={{ fill: "#b6c2d4", fontSize: 12 }} axisLine={false} tickLine={false} />
-              <YAxis tick={{ fill: "#8494ad", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `${v}%`} />
-              <Tooltip content={<ChartTooltip formatter={(v: number) => `${v.toFixed(1)}%`} />} cursor={{ fill: "rgba(148,163,184,0.07)" }} />
-              <Legend wrapperStyle={{ fontSize: 12, color: "#94a3b8" }} />
-              <Bar dataKey="predicted_pct" name="Predicted" fill="rgba(129,140,248,0.8)" radius={[5, 5, 0, 0]} maxBarSize={30} />
-              <Bar dataKey="actual_pct" name="Actual churn" fill="#2dd4bf" radius={[5, 5, 0, 0]} maxBarSize={30} />
+              <CartesianGrid stroke="rgba(22,18,16,0.07)" vertical={false} />
+              <XAxis dataKey="label" tick={{ fill: "#646A78", fontSize: 12 }} axisLine={false} tickLine={false} />
+              <YAxis tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `${v}%`} />
+              <Tooltip content={<ChartTooltip formatter={(v: number) => `${v.toFixed(1)}%`} />} cursor={{ fill: "rgba(71,52,246,0.05)" }} />
+              <Legend wrapperStyle={{ fontSize: 12, color: "#646A78" }} />
+              <Bar dataKey="predicted_pct" name="Predicted" fill="rgba(71,52,246,0.8)" radius={[5, 5, 0, 0]} maxBarSize={30} />
+              <Bar dataKey="actual_pct" name="Actual churn" fill="#3B9181" radius={[5, 5, 0, 0]} maxBarSize={30} />
             </BarChart>
           </ResponsiveContainer>
           <div className="table-wrap mt-sm">
@@ -263,7 +269,7 @@ export default function ChurnClvPage() {
                     className="imp-fill"
                     style={{
                       width: `${(f.importance_pct / churn.feature_importance[0].importance_pct) * 100}%`,
-                      background: i < 3 ? "linear-gradient(90deg,#fb7185,#f59e0b)" : "rgba(129,140,248,0.8)",
+                      background: i < 3 ? "linear-gradient(90deg,#F43F5E,#F8AF1C)" : "rgba(71,52,246,0.8)",
                     }}
                   />
                 </div>
@@ -281,13 +287,13 @@ export default function ChurnClvPage() {
         <ChartCard title="CLV model comparison" subtitle="Holdout MAE — lower is better · two-part ratio model = P(active) × historic spend × predicted growth ratio">
           <ResponsiveContainer width="100%" height={230}>
             <BarChart data={clvRows} layout="vertical" margin={{ top: 4, right: 24, left: 8, bottom: 0 }}>
-              <CartesianGrid stroke="rgba(148,163,184,0.10)" horizontal={false} />
-              <XAxis type="number" tick={{ fill: "#8494ad", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `£${v}`} />
-              <YAxis type="category" dataKey="name" width={150} tick={{ fill: "#b6c2d4", fontSize: 11 }} axisLine={false} tickLine={false} />
-              <Tooltip content={<ChartTooltip formatter={(v: number) => gbp(v, 2)} />} cursor={{ fill: "rgba(148,163,184,0.07)" }} />
+              <CartesianGrid stroke="rgba(22,18,16,0.07)" horizontal={false} />
+              <XAxis type="number" tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `£${v}`} />
+              <YAxis type="category" dataKey="name" width={150} tick={{ fill: "#646A78", fontSize: 11 }} axisLine={false} tickLine={false} />
+              <Tooltip content={<ChartTooltip formatter={(v: number) => gbp(v, 2)} />} cursor={{ fill: "rgba(71,52,246,0.05)" }} />
               <Bar dataKey="mae" name="MAE" radius={[0, 6, 6, 0]} maxBarSize={24}>
                 {clvRows.map((r, i) => (
-                  <Cell key={i} fill={r.isBest ? "#2dd4bf" : r.name.includes("baseline") || r.name.includes("x P(active)") ? "rgba(148,163,184,0.55)" : "rgba(129,140,248,0.75)"} />
+                  <Cell key={i} fill={r.isBest ? "#3B9181" : r.name.includes("baseline") || r.name.includes("x P(active)") ? "rgba(148,163,184,0.55)" : "rgba(71,52,246,0.75)"} />
                 ))}
               </Bar>
             </BarChart>
@@ -326,13 +332,13 @@ export default function ChurnClvPage() {
         <ChartCard title="Average predicted CLV by segment" subtitle="12-month future spend estimate — Champions carry the highest expected value">
           <ResponsiveContainer width="100%" height={250}>
             <BarChart data={segClv} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-              <CartesianGrid stroke="rgba(148,163,184,0.10)" vertical={false} />
-              <XAxis dataKey="segment" tick={{ fill: "#b6c2d4", fontSize: 11 }} axisLine={false} tickLine={false} interval={0} tickFormatter={(v: string) => v.replace("Occasional / Regulars", "Occasional").replace("Loyal Customers", "Loyal")} />
-              <YAxis tick={{ fill: "#8494ad", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `£${v}`} width={48} />
-              <Tooltip content={<ChartTooltip formatter={(v: number) => gbp(v, 0)} />} cursor={{ fill: "rgba(148,163,184,0.07)" }} />
+              <CartesianGrid stroke="rgba(22,18,16,0.07)" vertical={false} />
+              <XAxis dataKey="segment" tick={{ fill: "#646A78", fontSize: 11 }} axisLine={false} tickLine={false} interval={0} tickFormatter={(v: string) => v.replace("Occasional / Regulars", "Occasional").replace("Loyal Customers", "Loyal")} />
+              <YAxis tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `£${v}`} width={48} />
+              <Tooltip content={<ChartTooltip formatter={(v: number) => gbp(v, 0)} />} cursor={{ fill: "rgba(71,52,246,0.05)" }} />
               <Bar dataKey="avg_clv" name="Avg predicted CLV" radius={[6, 6, 0, 0]} maxBarSize={46}>
                 {segClv.map((s, i) => (
-                  <Cell key={i} fill={segPalette[s.segment] ?? "#94a3b8"} />
+                  <Cell key={i} fill={segPalette[s.segment] ?? "#B4BDCA"} />
                 ))}
               </Bar>
             </BarChart>
@@ -351,7 +357,7 @@ export default function ChurnClvPage() {
               <tbody>
                 {segClv.map((s) => (
                   <tr key={s.segment}>
-                    <td className="strong"><span className="seg-dot" style={{ background: segPalette[s.segment] ?? "#94a3b8" }} /> {s.segment}</td>
+                    <td className="strong"><span className="seg-dot" style={{ background: segPalette[s.segment] ?? "#B4BDCA" }} /> {s.segment}</td>
                     <td className="num">{num(s.customers)}</td>
                     <td className="num strong">{gbp(s.avg_clv)}</td>
                     <td className="num">{gbp(s.avg_hist_monetary)}</td>
@@ -374,7 +380,7 @@ export default function ChurnClvPage() {
                     className="imp-fill"
                     style={{
                       width: `${(f.importance_pct / clv.feature_importance[0].importance_pct) * 100}%`,
-                      background: i < 3 ? "linear-gradient(90deg,#2dd4bf,#38bdf8)" : "rgba(129,140,248,0.8)",
+                      background: i < 3 ? "linear-gradient(90deg,#3B9181,#3B82F6)" : "rgba(71,52,246,0.8)",
                     }}
                   />
                 </div>
@@ -412,7 +418,7 @@ export default function ChurnClvPage() {
                     <td className="muted">{c.segment}</td>
                     <td className="num">
                       <div className="risk-cell">
-                        <MiniBar value={c.churn_prob * 100} color={c.churn_prob >= 0.75 ? "#fb7185" : "#f59e0b"} />
+                        <MiniBar value={c.churn_prob * 100} color={c.churn_prob >= 0.75 ? "#F43F5E" : "#F8AF1C"} />
                         <span>{pct(c.churn_prob * 100, 0)}</span>
                       </div>
                     </td>
@@ -673,12 +679,12 @@ function CustomerDrawer({ id, onClose }: { id: number; onClose: () => void }) {
               <div className="drawer-score">
                 <span>Churn probability</span>
                 <strong>{pct(data.churn_prob * 100, 1)}</strong>
-                <MiniBar value={data.churn_prob * 100} color={data.churn_prob >= 0.5 ? "#fb7185" : "#2dd4bf"} height={8} />
+                <MiniBar value={data.churn_prob * 100} color={data.churn_prob >= 0.5 ? "#F43F5E" : "#3B9181"} height={8} />
               </div>
               <div className="drawer-score">
                 <span>Predicted 12-month CLV</span>
                 <strong>{gbp(data.clv_pred)}</strong>
-                <MiniBar value={data.clv_to_monetary ? Math.min(100, data.clv_to_monetary * 50) : 0} color="#818cf8" height={8} />
+                <MiniBar value={data.clv_to_monetary ? Math.min(100, data.clv_to_monetary * 50) : 0} color="#4734F6" height={8} />
                 <small>{data.clv_to_monetary ? `${num(data.clv_to_monetary * 100, 0)}% of historic spend` : ""}</small>
               </div>
             </div>

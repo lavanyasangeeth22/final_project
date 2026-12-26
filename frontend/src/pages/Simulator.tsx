@@ -242,16 +242,16 @@ function PricingTab() {
               >
                 <ResponsiveContainer width="100%" height={230}>
                   <LineChart data={res.uniform_curve} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-                    <CartesianGrid stroke="rgba(148,163,184,0.10)" vertical={false} />
-                    <XAxis dataKey="discount_pct" tick={{ fill: "#8494ad", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `${v}%`} />
-                    <YAxis tick={{ fill: "#8494ad", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `${v > 0 ? "+" : ""}${v}%`} width={48} />
+                    <CartesianGrid stroke="rgba(22,18,16,0.07)" vertical={false} />
+                    <XAxis dataKey="discount_pct" tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `${v}%`} />
+                    <YAxis tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `${v > 0 ? "+" : ""}${v}%`} width={48} />
                     <Tooltip
                       content={<ChartTooltip labelFormatter={(v: number) => `${v}% discount`} formatter={(v: number) => signedPct(v, 2)} />}
                       cursor={{ stroke: "rgba(148,163,184,0.3)", strokeDasharray: "4 4" }}
                     />
                     <ReferenceLine y={0} stroke="rgba(148,163,184,0.4)" />
-                    <Line type="monotone" dataKey="revenue_delta_pct" name="Revenue change" stroke="#f59e0b" strokeWidth={2.4} dot={{ r: 3 }} />
-                    <Line type="monotone" dataKey="profit_delta_pct" name="Profit change" stroke="#2dd4bf" strokeWidth={2.6} dot={{ r: 3 }} />
+                    <Line type="monotone" dataKey="revenue_delta_pct" name="Revenue change" stroke="#F8AF1C" strokeWidth={2.4} dot={{ r: 3 }} />
+                    <Line type="monotone" dataKey="profit_delta_pct" name="Profit change" stroke="#3B9181" strokeWidth={2.6} dot={{ r: 3 }} />
                   </LineChart>
                 </ResponsiveContainer>
               </ChartCard>
@@ -354,7 +354,7 @@ function PricingTab() {
 /* TARGETING                                                                  */
 /* ========================================================================== */
 const BANDS = ["Low", "Medium", "High", "Critical"];
-const BAND_COLORS: Record<string, string> = { Low: "#34d399", Medium: "#38bdf8", High: "#f59e0b", Critical: "#fb7185" };
+const BAND_COLORS: Record<string, string> = { Low: "#2FB574", Medium: "#3B82F6", High: "#F8AF1C", Critical: "#F43F5E" };
 
 function TargetingTab() {
   const filters = useApi<{ segments: string[]; risk_bands: string[]; total: number }>("/api/customers/filters");
@@ -572,13 +572,13 @@ function TargetingTab() {
                       <div className="outcome-grid">
                       <ResponsiveContainer width="100%" height={240}>
                         <LineChart data={res.sensitivity} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
-                          <CartesianGrid stroke="rgba(148,163,184,0.10)" vertical={false} />
-                          <XAxis dataKey="retention_lift_pct" tick={{ fill: "#8494ad", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `${v}%`} />
-                          <YAxis tick={{ fill: "#8494ad", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `£${gbpCompact(v).replace("£", "")}`} width={58} />
+                          <CartesianGrid stroke="rgba(22,18,16,0.07)" vertical={false} />
+                          <XAxis dataKey="retention_lift_pct" tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `${v}%`} />
+                          <YAxis tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `£${gbpCompact(v).replace("£", "")}`} width={58} />
                           <Tooltip content={<ChartTooltip labelFormatter={(v: number) => `${v}% retention lift`} formatter={(v: number) => gbp(v, 0)} />} />
                           <ReferenceLine y={0} stroke="rgba(148,163,184,0.4)" />
-                          <ReferenceLine x={lift} stroke="#f59e0b" strokeDasharray="4 4" label={{ value: `current ${lift}%`, position: "insideTopRight", fill: "#f59e0b", fontSize: 11 }} />
-                          <Line type="monotone" dataKey="net_incremental_profit" name="Net incremental profit" stroke="#2dd4bf" strokeWidth={2.6} dot={{ r: 3 }} />
+                          <ReferenceLine x={lift} stroke="#F8AF1C" strokeDasharray="4 4" label={{ value: `current ${lift}%`, position: "insideTopRight", fill: "#F8AF1C", fontSize: 11 }} />
+                          <Line type="monotone" dataKey="net_incremental_profit" name="Net incremental profit" stroke="#3B9181" strokeWidth={2.6} dot={{ r: 3 }} />
                         </LineChart>
                       </ResponsiveContainer>
                       <div className="table-wrap mt-sm">

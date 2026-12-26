@@ -203,7 +203,7 @@ export default function InsightsPage() {
                     className="hbar-fill"
                     style={{
                       width: `${Math.max(3, (r.wmape / maxSeriesWmape) * 100)}%`,
-                      background: r.name === "Total" ? "linear-gradient(90deg,#2dd4bf,#38bdf8)" : r.wmape <= 25 ? "rgba(129,140,248,0.8)" : "rgba(245,158,11,0.8)",
+                      background: r.name === "Total" ? "linear-gradient(90deg,#3B9181,#3B82F6)" : r.wmape <= 25 ? "rgba(71,52,246,0.8)" : "rgba(248,175,28,0.8)",
                     }}
                   />
                 </div>
@@ -299,7 +299,7 @@ export default function InsightsPage() {
                 <span className="imp-rank">{i + 1}</span>
                 <span className="imp-name">{f.feature}</span>
                 <div className="imp-track">
-                  <div className="imp-fill" style={{ width: `${(f.importance_pct / churn.feature_importance[0].importance_pct) * 100}%`, background: "linear-gradient(90deg,#fb7185,#f59e0b)" }} />
+                  <div className="imp-fill" style={{ width: `${(f.importance_pct / churn.feature_importance[0].importance_pct) * 100}%`, background: "linear-gradient(90deg,#F43F5E,#F8AF1C)" }} />
                 </div>
                 <span className="imp-val">{pct(f.importance_pct, 1)}</span>
               </div>
@@ -313,7 +313,7 @@ export default function InsightsPage() {
                 <span className="imp-rank">{i + 1}</span>
                 <span className="imp-name">{f.feature}</span>
                 <div className="imp-track">
-                  <div className="imp-fill" style={{ width: `${(f.importance_pct / clv.feature_importance[0].importance_pct) * 100}%`, background: "linear-gradient(90deg,#2dd4bf,#38bdf8)" }} />
+                  <div className="imp-fill" style={{ width: `${(f.importance_pct / clv.feature_importance[0].importance_pct) * 100}%`, background: "linear-gradient(90deg,#3B9181,#3B82F6)" }} />
                 </div>
                 <span className="imp-val">{pct(f.importance_pct, 1)}</span>
               </div>
@@ -326,13 +326,13 @@ export default function InsightsPage() {
         <ChartCard title="Segmentation quality by k" subtitle="Silhouette score across candidate cluster counts">
           <ResponsiveContainer width="100%" height={220}>
             <BarChart data={segmentation.silhouette_by_k} margin={{ top: 10, right: 8, left: -16, bottom: 0 }}>
-              <CartesianGrid stroke="rgba(148,163,184,0.10)" vertical={false} />
-              <XAxis dataKey="k" tick={{ fill: "#8494ad", fontSize: 12 }} axisLine={false} tickLine={false} tickFormatter={(v) => `k=${v}`} />
-              <YAxis domain={[0.25, 0.45]} tick={{ fill: "#8494ad", fontSize: 11 }} axisLine={false} tickLine={false} />
-              <Tooltip content={<ChartTooltip formatter={(v: number) => v.toFixed(3)} />} cursor={{ fill: "rgba(148,163,184,0.07)" }} />
+              <CartesianGrid stroke="rgba(22,18,16,0.07)" vertical={false} />
+              <XAxis dataKey="k" tick={{ fill: "#8A90A0", fontSize: 12 }} axisLine={false} tickLine={false} tickFormatter={(v) => `k=${v}`} />
+              <YAxis domain={[0.25, 0.45]} tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} />
+              <Tooltip content={<ChartTooltip formatter={(v: number) => v.toFixed(3)} />} cursor={{ fill: "rgba(71,52,246,0.05)" }} />
               <Bar dataKey="silhouette" name="Silhouette" radius={[6, 6, 0, 0]} maxBarSize={46}>
                 {segmentation.silhouette_by_k.map((d) => (
-                  <Cell key={d.k} fill={d.k === segmentation.k ? "#2dd4bf" : "rgba(129,140,248,0.55)"} />
+                  <Cell key={d.k} fill={d.k === segmentation.k ? "#3B9181" : "rgba(71,52,246,0.55)"} />
                 ))}
               </Bar>
             </BarChart>
@@ -381,17 +381,17 @@ export default function InsightsPage() {
         <div className="grid grid-1-1">
           <ResponsiveContainer width="100%" height={340}>
             <BarChart data={elChart} layout="vertical" margin={{ top: 4, right: 24, left: 8, bottom: 0 }}>
-              <CartesianGrid stroke="rgba(148,163,184,0.10)" horizontal={false} />
+              <CartesianGrid stroke="rgba(22,18,16,0.07)" horizontal={false} />
               <XAxis
                 type="number"
                 domain={[0, 2.6]}
                 ticks={[0, 0.5, 1, 1.5, 2, 2.5]}
                 tickFormatter={(v: number) => v.toFixed(1)}
-                tick={{ fill: "#8494ad", fontSize: 11 }}
+                tick={{ fill: "#8A90A0", fontSize: 11 }}
                 axisLine={false}
                 tickLine={false}
               />
-              <YAxis type="category" dataKey="category" width={134} tick={{ fill: "#b6c2d4", fontSize: 11 }} axisLine={false} tickLine={false} />
+              <YAxis type="category" dataKey="category" width={134} tick={{ fill: "#646A78", fontSize: 11 }} axisLine={false} tickLine={false} />
               <Tooltip
                 content={
                   <ChartTooltip
@@ -399,11 +399,11 @@ export default function InsightsPage() {
                     formatter={(_v: number, p: any) => `ε = ${p?.payload?.elasticity?.toFixed(3)}`}
                   />
                 }
-                cursor={{ fill: "rgba(148,163,184,0.07)" }}
+                cursor={{ fill: "rgba(71,52,246,0.05)" }}
               />
               <Bar dataKey="abs" name="Price elasticity" radius={[0, 6, 6, 0]} maxBarSize={18}>
                 {elChart.map((c, i) => (
-                  <Cell key={c.category} fill={i % 2 === 0 ? "#2dd4bf" : "#38bdf8"} />
+                  <Cell key={c.category} fill={i % 2 === 0 ? "#3B9181" : "#3B82F6"} />
                 ))}
               </Bar>
             </BarChart>

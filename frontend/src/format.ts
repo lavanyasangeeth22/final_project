@@ -48,27 +48,28 @@ export const dateLabel = (iso: string): string => {
 
 export const titleCase = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 
+// Palette lifted from the reference design: indigo, teal, amber, ink, slate.
 export const SEGMENT_COLORS: Record<string, string> = {
-  Champions: "#14b8a6",
-  "Loyal Customers": "#38bdf8",
-  "New & Promising": "#a78bfa",
-  "At Risk": "#f59e0b",
-  "Occasional / Regulars": "#818cf8",
-  Hibernating: "#f43f5e",
+  Champions: "#4734F6",
+  "Loyal Customers": "#3B9181",
+  "New & Promising": "#8B5CF6",
+  "At Risk": "#F8AF1C",
+  "Occasional / Regulars": "#3B82F6",
+  Hibernating: "#F43F5E",
 };
 
-export const segmentColor = (name: string): string => SEGMENT_COLORS[name] ?? "#94a3b8";
+export const segmentColor = (name: string): string => SEGMENT_COLORS[name] ?? "#B4BDCA";
 
 export const CHART_COLORS = [
-  "#2dd4bf",
-  "#818cf8",
-  "#38bdf8",
-  "#f59e0b",
-  "#fb7185",
-  "#a78bfa",
-  "#34d399",
-  "#fb923c",
-  "#22d3ee",
-  "#f472b6",
-  "#94a3b8",
+  "#4734F6",
+  "#3B9181",
+  "#F8AF1C",
+  "#3B82F6",
+  "#8B5CF6",
+  "#F43F5E",
+  "#0EA5E9",
+  "#F97316",
+  "#EC4899",
+  "#2FB574",
+  "#B4BDCA",
 ];

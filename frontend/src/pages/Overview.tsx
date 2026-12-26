@@ -144,21 +144,21 @@ export default function OverviewPage() {
             <ComposedChart data={monthly} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
               <defs>
                 <linearGradient id="revBar" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#2dd4bf" stopOpacity={0.95} />
-                  <stop offset="100%" stopColor="#0d9488" stopOpacity={0.55} />
+                  <stop offset="0%" stopColor="#3B9181" stopOpacity={0.95} />
+                  <stop offset="100%" stopColor="#2C7265" stopOpacity={0.55} />
                 </linearGradient>
               </defs>
-              <CartesianGrid stroke="rgba(148,163,184,0.10)" vertical={false} />
-              <XAxis dataKey="label" tick={{ fill: "#8494ad", fontSize: 11 }} axisLine={false} tickLine={false} interval={1} />
+              <CartesianGrid stroke="rgba(22,18,16,0.07)" vertical={false} />
+              <XAxis dataKey="label" tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} interval={1} />
               <YAxis
                 yAxisId="rev"
-                tick={{ fill: "#8494ad", fontSize: 11 }}
+                tick={{ fill: "#8A90A0", fontSize: 11 }}
                 axisLine={false}
                 tickLine={false}
                 tickFormatter={(v) => `£${compact(v)}`}
                 width={58}
               />
-              <YAxis yAxisId="ord" orientation="right" tick={{ fill: "#8494ad", fontSize: 11 }} axisLine={false} tickLine={false} width={44} />
+              <YAxis yAxisId="ord" orientation="right" tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} width={44} />
               <Tooltip
                 content={
                   <ChartTooltip
@@ -167,10 +167,10 @@ export default function OverviewPage() {
                     }
                   />
                 }
-                cursor={{ fill: "rgba(148,163,184,0.07)" }}
+                cursor={{ fill: "rgba(71,52,246,0.05)" }}
               />
               <Bar yAxisId="rev" dataKey="revenue" name="Revenue" fill="url(#revBar)" radius={[6, 6, 0, 0]} maxBarSize={30} />
-              <Line yAxisId="ord" type="monotone" dataKey="orders" name="Orders" stroke="#818cf8" strokeWidth={2.2} dot={false} activeDot={{ r: 4 }} />
+              <Line yAxisId="ord" type="monotone" dataKey="orders" name="Orders" stroke="#4734F6" strokeWidth={2.2} dot={false} activeDot={{ r: 4 }} />
             </ComposedChart>
           </ResponsiveContainer>
         </ChartCard>
@@ -220,15 +220,15 @@ export default function OverviewPage() {
             <AreaChart data={data.weekly_revenue.map((w) => ({ ...w, label: weekLabel(w.week) }))} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
               <defs>
                 <linearGradient id="weeklyFill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#2dd4bf" stopOpacity={0.38} />
-                  <stop offset="100%" stopColor="#2dd4bf" stopOpacity={0.02} />
+                  <stop offset="0%" stopColor="#3B9181" stopOpacity={0.38} />
+                  <stop offset="100%" stopColor="#3B9181" stopOpacity={0.02} />
                 </linearGradient>
               </defs>
-              <CartesianGrid stroke="rgba(148,163,184,0.10)" vertical={false} />
-              <XAxis dataKey="label" tick={{ fill: "#8494ad", fontSize: 11 }} axisLine={false} tickLine={false} interval={11} />
-              <YAxis tick={{ fill: "#8494ad", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `£${compact(v)}`} width={56} />
+              <CartesianGrid stroke="rgba(22,18,16,0.07)" vertical={false} />
+              <XAxis dataKey="label" tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} interval={11} />
+              <YAxis tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `£${compact(v)}`} width={56} />
               <Tooltip content={<ChartTooltip formatter={(v: number) => gbp(v)} />} />
-              <Area type="monotone" dataKey="revenue" name="Weekly revenue" stroke="#2dd4bf" strokeWidth={2} fill="url(#weeklyFill)" />
+              <Area type="monotone" dataKey="revenue" name="Weekly revenue" stroke="#3B9181" strokeWidth={2} fill="url(#weeklyFill)" />
             </AreaChart>
           </ResponsiveContainer>
         </ChartCard>
@@ -243,7 +243,7 @@ export default function OverviewPage() {
                     className="hbar-fill"
                     style={{
                       width: `${Math.max(1.5, (c.revenue / maxCountry) * 100)}%`,
-                      background: i === 0 ? "linear-gradient(90deg,#2dd4bf,#38bdf8)" : "rgba(129,140,248,0.75)",
+                      background: i === 0 ? "linear-gradient(90deg,#3B9181,#3B82F6)" : "rgba(71,52,246,0.75)",
                     }}
                   />
                 </div>
@@ -259,13 +259,13 @@ export default function OverviewPage() {
         <ChartCard title="Revenue by weekday" subtitle="Weekday order pattern (hours available for 2010–2011)">
           <ResponsiveContainer width="100%" height={220}>
             <BarChart data={data.revenue_by_weekday} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-              <CartesianGrid stroke="rgba(148,163,184,0.10)" vertical={false} />
-              <XAxis dataKey="day" tick={{ fill: "#8494ad", fontSize: 12 }} axisLine={false} tickLine={false} />
-              <YAxis tick={{ fill: "#8494ad", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `£${compact(v)}`} width={56} />
-              <Tooltip content={<ChartTooltip formatter={(v: number) => gbp(v)} />} cursor={{ fill: "rgba(148,163,184,0.07)" }} />
+              <CartesianGrid stroke="rgba(22,18,16,0.07)" vertical={false} />
+              <XAxis dataKey="day" tick={{ fill: "#8A90A0", fontSize: 12 }} axisLine={false} tickLine={false} />
+              <YAxis tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `£${compact(v)}`} width={56} />
+              <Tooltip content={<ChartTooltip formatter={(v: number) => gbp(v)} />} cursor={{ fill: "rgba(71,52,246,0.05)" }} />
               <Bar dataKey="revenue" name="Revenue" radius={[6, 6, 0, 0]} maxBarSize={38}>
                 {data.revenue_by_weekday.map((d, i) => (
-                  <Cell key={i} fill={d.day === "Thu" || d.day === "Tue" ? "#f59e0b" : "rgba(245,158,11,0.55)"} />
+                  <Cell key={i} fill={d.day === "Thu" || d.day === "Tue" ? "#F8AF1C" : "rgba(248,175,28,0.55)"} />
                 ))}
               </Bar>
             </BarChart>
@@ -277,15 +277,15 @@ export default function OverviewPage() {
             <AreaChart data={data.revenue_by_hour.map((h) => ({ ...h, label: `${String(h.hour).padStart(2, "0")}:00` }))} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
               <defs>
                 <linearGradient id="hourFill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#818cf8" stopOpacity={0.45} />
-                  <stop offset="100%" stopColor="#818cf8" stopOpacity={0.03} />
+                  <stop offset="0%" stopColor="#4734F6" stopOpacity={0.45} />
+                  <stop offset="100%" stopColor="#4734F6" stopOpacity={0.03} />
                 </linearGradient>
               </defs>
-              <CartesianGrid stroke="rgba(148,163,184,0.10)" vertical={false} />
-              <XAxis dataKey="label" tick={{ fill: "#8494ad", fontSize: 10 }} axisLine={false} tickLine={false} interval={2} />
-              <YAxis tick={{ fill: "#8494ad", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `£${compact(v)}`} width={52} />
+              <CartesianGrid stroke="rgba(22,18,16,0.07)" vertical={false} />
+              <XAxis dataKey="label" tick={{ fill: "#8A90A0", fontSize: 10 }} axisLine={false} tickLine={false} interval={2} />
+              <YAxis tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `£${compact(v)}`} width={52} />
               <Tooltip content={<ChartTooltip formatter={(v: number) => gbp(v)} />} />
-              <Area type="monotone" dataKey="revenue" name="Revenue" stroke="#818cf8" strokeWidth={2} fill="url(#hourFill)" />
+              <Area type="monotone" dataKey="revenue" name="Revenue" stroke="#4734F6" strokeWidth={2} fill="url(#hourFill)" />
             </AreaChart>
           </ResponsiveContainer>
         </ChartCard>
@@ -319,7 +319,7 @@ export default function OverviewPage() {
                     <td className="num">{num(p.units)}</td>
                     <td className="num strong">{gbp(p.revenue)}</td>
                     <td>
-                      <MiniBar value={(p.revenue / maxProduct) * 100} color="#2dd4bf" />
+                      <MiniBar value={(p.revenue / maxProduct) * 100} color="#3B9181" />
                     </td>
                   </tr>
                 ))}
