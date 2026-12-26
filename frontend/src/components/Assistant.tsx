@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, ReactNode } from "react";
 import { useLocation } from "react-router-dom";
-import { AlertCircle, ArrowUp, KeyRound, Plus, RefreshCw, Sparkles, X } from "lucide-react";
+import { AlertCircle, ArrowUp, KeyRound, Plus, RefreshCw, X } from "lucide-react";
 import { apiGet, apiPost } from "../api";
 
 type Role = "user" | "assistant";
@@ -9,17 +9,39 @@ type ChatMessage = { role: Role; content: string };
 
 type AssistantStatus = {
   configured: boolean;
-  provider: string;
-  provider_label: string;
-  model: string;
   config_file: string;
   config_path: string;
   reason: string | null;
 };
 
-type ChatResponse = { reply: string; provider: string; model: string };
+type ChatResponse = { reply: string };
 
 const STORAGE_KEY = "rp-assistant-chat-v1";
+
+/* Pulse mark: a single continuous ribbon drawn as a "P", with a cyan-to-indigo sheen. */
+function PulseMark({ className }: { className?: string }) {
+  const rawId = useId();
+  const gradId = `pulse-${rawId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
+  return (
+    <svg className={className} viewBox="0 0 40 40" fill="none" aria-hidden="true" focusable="false">
+      <defs>
+        <linearGradient id={gradId} x1="11" y1="6.4" x2="29.5" y2="32.6" gradientUnits="userSpaceOnUse">
+          <stop offset="0" stopColor="#8BEFFF" />
+          <stop offset="0.34" stopColor="#3FA9FF" />
+          <stop offset="0.68" stopColor="#3F6BFF" />
+          <stop offset="1" stopColor="#7360FF" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M9.7 32.5C11.85 27.7 12.5 22.7 12.5 17.1V12.1C12.5 8.6 15.1 6.9 18.7 6.9H21.4C28.1 6.9 32.5 11.1 32.5 17C32.5 23 28.2 26.8 21.5 26.8H13.3"
+        stroke={`url(#${gradId})`}
+        strokeWidth="3.7"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
 
 const SUGGESTIONS: Record<string, string[]> = {
   "/": [
@@ -171,7 +193,7 @@ export default function Assistant() {
     ? "Assistant service unreachable"
     : status
       ? configured
-        ? `${status.provider_label} · ${status.model}`
+        ? "Grounded in your data"
         : "Not configured yet"
       : "Connecting...";
 
@@ -286,8 +308,7 @@ export default function Assistant() {
         aria-controls="pulse-ai-panel"
         title="Ask Pulse AI"
       >
-        {open ? <X size={22} strokeWidth={2.2} /> : <Sparkles size={23} strokeWidth={1.9} />}
-        {!open && <span className="ai-launcher-dot" aria-hidden="true" />}
+        {open ? <X size={21} strokeWidth={2.2} /> : <PulseMark className="ai-launcher-mark" />}
       </button>
 
       <section
@@ -299,11 +320,11 @@ export default function Assistant() {
       >
         <header className="ai-head">
           <span className="ai-orb" aria-hidden="true">
-            <Sparkles size={18} strokeWidth={2} />
+            <PulseMark className="ai-orb-mark" />
           </span>
           <div className="ai-head-text">
             <strong>Pulse AI</strong>
-            <span className="ai-head-sub" title={status?.model ? `${status.provider_label} · ${status.model}` : statusText}>
+            <span className="ai-head-sub">
               <i className={`ai-status-dot ${configured ? "on" : "off"}`} aria-hidden="true" />
               {statusText}
             </span>
@@ -383,7 +404,7 @@ export default function Assistant() {
               {messages.length === 0 && !sending && (
                 <div className="ai-empty">
                   <span className="ai-empty-orb" aria-hidden="true">
-                    <Sparkles size={24} strokeWidth={1.8} />
+                    <PulseMark className="ai-empty-mark" />
                   </span>
                   <h3>Ask about your retail data</h3>
                   <p>
@@ -404,7 +425,7 @@ export default function Assistant() {
                 <div className={`ai-msg ${m.role}`} key={i}>
                   {m.role === "assistant" && (
                     <span className="ai-avatar" aria-hidden="true">
-                      <Sparkles size={12} strokeWidth={2.2} />
+                      <PulseMark className="ai-avatar-mark" />
                     </span>
                   )}
                   <div className="ai-bubble">{m.role === "assistant" ? <RichText text={m.content} /> : m.content}</div>
@@ -414,7 +435,7 @@ export default function Assistant() {
               {sending && (
                 <div className="ai-msg assistant">
                   <span className="ai-avatar" aria-hidden="true">
-                    <Sparkles size={12} strokeWidth={2.2} />
+                    <PulseMark className="ai-avatar-mark" />
                   </span>
                   <div className="ai-bubble">
                     <span className="ai-typing" aria-label="Pulse AI is thinking">

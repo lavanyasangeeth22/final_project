@@ -71,8 +71,9 @@ Six pages, all backed by real computed artifacts (no placeholder data):
 | **Decision Simulator** | `/simulator` | Two tabs: **Pricing & Promo** (per-category price moves, 1% steps; preset discounts; optimizer; uniform discount sweep; category breakdown) and **Campaign Targeting** (eligible audience, cap by CLV, lift/discount/cost/margin, outcome by segment, sensitivity, targeted vs. blast comparison) |
 | **Model Insights** | `/insights` | Segmentation quality by *k*, segment composition, price elasticity by category, pipeline/quality counts, limitations & responsible-use notes |
 
-**Pulse AI assistant** (every page): the floating sparkle button in the bottom-right opens a chat panel
-that answers questions grounded in these same trained artifacts. Bring your own model key - see
+**Pulse AI assistant** (every page): the navy pulse-mark button in the bottom-right opens a chat panel
+that answers questions grounded in these same trained artifacts. The panel shows a simple readiness
+status only (never the provider or model name). Bring your own model key - see
 [Pulse AI assistant setup](#pulse-ai-assistant-setup).
 
 ### Screenshots
@@ -94,7 +95,7 @@ that answers questions grounded in these same trained artifacts. Bring your own 
 The layout is responsive: desktop (3/6-column grids), tablet (2 columns, collapsed sidebar), and
 phone (2-column KPIs, slide-in navigation drawer).
 
-<p align="center"><img src="docs/screenshots/09-ai-assistant.png" width="760" alt="Pulse AI assistant panel showing the API key setup card" /></p>
+<p align="center"><img src="docs/screenshots/09-ai-assistant.png" width="760" alt="Pulse AI assistant open on the Overview page with grounded starter prompts" /></p>
 
 ### Pulse AI assistant setup
 
@@ -423,10 +424,11 @@ Project_retailpulse/
   search / filter / sort / pagination / drawer open / Escape close, responsive drawer navigation.
 - **Pulse AI assistant:** provider adapters (OpenAI-compatible, Anthropic, Gemini) exercised against a
   local mock model endpoint, covering grounded system prompt + current page, multi-turn history, 401 and
-  connection failures, retry, 400 validation and 503 when no key is configured. UI checked at
-  1440x1000 and 390x844: setup card, suggestion chips per page, markdown rendering (headings, bold,
-  lists, inline code), typing indicator, error bubble, session persistence across navigation and
-  Escape close. Live provider replies require your own key (see Pulse AI assistant setup).
+  connection failures, retry, 400 validation and 503 when no key is configured, plus a live reply through
+  the configured gateway. UI checked at 1440x1000 and 390x844: setup card, readiness header (provider
+  and model name never shown), suggestion chips per page, markdown rendering (headings, bold, lists,
+  inline code), typing indicator, error bubble, session persistence across navigation and Escape close.
+  Live provider replies require your own key (see Pulse AI assistant setup).
 - **Bugs found and fixed during QA:**
   - Pricing simulator clamped negative discounts (price increases) to 0 → "Apply optimizer prices"
     did nothing; fixed clamp to −25…+50, aligned the sweep to 0–50%, added a smoke check.
