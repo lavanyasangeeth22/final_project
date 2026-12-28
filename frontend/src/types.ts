@@ -419,4 +419,203 @@ export interface Insights {
     simulator_note: string;
   };
   data: { kpis: Kpis; quality: Quality };
+  workspace?: string;
+  version?: string;
+  unavailable?: Record<string, { module: string; label: string; reason: string; warnings: string[] }>;
+  warnings?: string[];
+}
+
+/* --------------------------------------------------------------------------
+   Phase 1 - workspaces, uploads, jobs, exports
+   -------------------------------------------------------------------------- */
+export type WorkspaceKind = "demo" | "uploaded" | "sample";
+export type WorkspaceState = "draft" | "queued" | "running" | "ready" | "ready_with_warnings" | "failed";
+export type ModuleKey = "overview" | "forecast" | "segments" | "churn_clv" | "elasticity" | "targeting" | "insights" | "assistant";
+
+export interface ModuleEntry {
+  available: boolean;
+  reason?: string | null;
+  warnings?: string[];
+  low_confidence?: boolean;
+}
+
+export interface WorkspaceConfig {
+  currency: string;
+  currency_symbol: string;
+  default_margin_pct: number;
+  forecast_horizon_weeks: number;
+  outcome_months: number;
+  remove_exact_duplicates: boolean;
+  return_prefix: string;
+  category_mode: string;
+  default_horizon_weeks: number;
+}
+
+export interface WorkspaceCounts {
+  rows_raw?: number;
+  rows_clean?: number;
+  customers?: number;
+  modeling_customers?: number;
+  churned_customers?: number;
+  retained_customers?: number;
+  weeks_count?: number;
+  weeks_with_revenue?: number;
+  span_months?: number;
+  effective_outcome_months?: number;
+  has_customer_column?: boolean;
+  [key: string]: number | boolean | undefined;
+}
+
+export interface WorkspaceWindows {
+  eff_outcome_months?: number;
+  cutoff_date?: string;
+  outcome_end?: string;
+  feature_start?: string | null;
+  feature_end?: string | null;
+  feature_window?: string;
+  label_window?: string;
+  window_basis?: string;
+}
+
+export interface MappingSummaryRow {
+  field: string;
+  label: string;
+  column: string | null;
+}
+
+export interface WorkspaceSummary {
+  id: string;
+  name: string;
+  kind: WorkspaceKind;
+  readonly: boolean;
+  state: WorkspaceState;
+  currency: string;
+  currency_symbol: string;
+  created_at: string | null;
+  updated_at: string | null;
+  active_version: string | null;
+  modules_summary: Record<string, boolean>;
+  warnings: string[];
+  active_job_id?: string | null;
+  last_error?: string | null;
+  source_label?: string | null;
+  needs_rerun?: boolean;
+}
+
+export interface JobInfo {
+  id: string;
+  workspace_id?: string;
+  state: "queued" | "running" | "succeeded" | "failed" | string;
+  stage: string;
+  progress: number;
+  message: string;
+  error?: string | null;
+  error_stage?: string | null;
+  version?: string | null;
+  created_at?: string | null;
+  started_at?: string | null;
+  finished_at?: string | null;
+  updated_at?: string | null;
+  result?: Record<string, unknown> | null;
+}
+
+export interface WorkspaceDetail extends WorkspaceSummary {
+  source?: Record<string, any> | null;
+  config: WorkspaceConfig;
+  trained_config?: Record<string, any> | null;
+  mapping?: Record<string, string | null> | null;
+  mapping_summary?: MappingSummaryRow[] | null;
+  manifest?: Record<string, ModuleEntry> | null;
+  module_availability?: Record<string, ModuleEntry> | null;
+  windows?: WorkspaceWindows | null;
+  categories?: string[] | null;
+  categories_mode?: string | null;
+  counts?: WorkspaceCounts | null;
+  quality?: Quality | null;
+  normalize_report?: Record<string, any> | null;
+  module_availability_note?: string;
+  latest_job?: JobInfo | null;
+  active_job?: JobInfo | null;
+  jobs?: JobInfo[];
+}
+
+export interface CanonicalField {
+  key: string;
+  label: string;
+  required: boolean;
+  type: string;
+  hint?: string;
+}
+
+export interface ColumnInfo {
+  name: string;
+  inferred_type?: string;
+  inferred?: string;
+  type?: string;
+}
+
+export interface CurrencyOption {
+  code: string;
+  symbol: string;
+  name: string;
+}
+
+export interface UploadLimits {
+  max_upload_mb: number;
+  max_rows: number;
+  max_columns: number;
+  extensions: string[];
+}
+
+export interface UploadIntrospection {
+  upload_id: string;
+  filename: string;
+  size_bytes: number;
+  workspace_name: string;
+  columns: (ColumnInfo | string)[];
+  sample_rows: Record<string, any>[];
+  row_count: number;
+  suggested_mapping: Record<string, string | null>;
+  sheet_names?: string[] | null;
+  selected_sheet?: string | null;
+  canonical_fields?: CanonicalField[];
+  date_formats?: string[];
+  currencies?: CurrencyOption[];
+  limits?: UploadLimits;
+}
+
+export interface UploadPreview {
+  currency: string;
+  currency_symbol: string;
+  date_start?: string | null;
+  date_end?: string | null;
+  counts?: WorkspaceCounts | null;
+  quality?: Quality | null;
+  windows?: WorkspaceWindows | null;
+  module_availability?: Record<string, ModuleEntry> | null;
+  preview_rows?: Record<string, any>[];
+  categories?: string[];
+  category_mode?: string;
+  normalize_report?: Record<string, any> | null;
+  config?: WorkspaceConfig;
+}
+
+export interface SampleInfo {
+  id: string;
+  name: string;
+  vertical: string;
+  description: string;
+  currency: string;
+  currency_symbol: string;
+  rows: number;
+  weeks: number;
+  start: string;
+  end: string;
+  customers: number;
+  categories: string[];
+  products: number;
+  includes_customer_id: boolean;
+  preset_mapping: Record<string, string | null>;
+  preset_config: Record<string, any>;
+  highlights: string[];
 }

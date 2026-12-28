@@ -1,0 +1,28 @@
+{
+  "kpis": {
+    "total_revenue": 19642692.15,
+    "total_orders": 39516,
+    "total_customers": 5852,
+    "total_products": 4877,
+    "total_units": 11187774,
+    "avg_order_value": 497.08,
+    "avg_revenue_per_customer": 2916.71,
+    "total_countries": 43,
+    "yoy_growth_pct": 3.01,
+    "date_start": "2009-12-01",
+    "date_end": "2011-12-09",
+    "returning_customer_share_pct": 72.35
+  },
+  "quality": {
+    "rows_raw": 1067371,
+    "duplicates_removed": 34335,
+    "invalid_date_removed": 0,
+    "cancelled_removed": 19104,
+    "non_product_removed": 4790,
+    "nonpositive_qty_removed": 3362,
+    "nonpositive_price_removed": 2566,
+    "rows_clean": 1003214,
+    "missing_customer_rows_clean": 226637,
+    "missing_customer_revenue_share_pct": 13.1
+  }
+}

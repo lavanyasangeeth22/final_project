@@ -12,23 +12,26 @@ import {
 } from "recharts";
 import {
   ArrowRight,
-  BadgePoundSterling,
   ChevronLeft,
   ChevronRight,
   Crosshair,
+  Download,
   Flame,
   Search,
   ShieldAlert,
   Target,
+  Wallet,
   X,
 } from "lucide-react";
-import { useApi } from "../api";
+import { downloadFile, useApi } from "../api";
+import { useWorkspace } from "../workspace";
 import type { ChurnClv, CustomerFilters, CustomerList, CustomerRow } from "../types";
-import { gbp, gbpCompact, num, pct } from "../format";
+import { axisMoney, gbp, gbpCompact, num, pct, segmentColor } from "../format";
 import {
   Bar as MiniBar,
   ChartCard,
   ChartTooltip,
+  DownloadButton,
   EmptyBlock,
   ErrorBlock,
   InfoNote,
@@ -43,6 +46,10 @@ const BAND_META: Record<string, { color: string; tone: string; desc: string }> =
   High: { color: "#F8AF1C", tone: "warn", desc: "50% – 75%" },
   Critical: { color: "#F43F5E", tone: "bad", desc: "≥ 75%" },
 };
+
+function bandMeta(band: string) {
+  return BAND_META[band] ?? { color: "#94A3B8", tone: "neutral", desc: band };
+}
 
 function riskTone(p: number): "good" | "info" | "warn" | "bad" {
   if (p >= 0.75) return "bad";
@@ -60,7 +67,14 @@ function riskLabel(p: number): string {
 
 const shortModel = (name: string) => name.replace(" (baseline)", "");
 
+function useOutcomeMonths(): number {
+  const ws = useWorkspace();
+  return ws.detail?.windows?.eff_outcome_months ?? ws.detail?.config?.outcome_months ?? 12;
+}
+
 export default function ChurnClvPage() {
+  const ws = useWorkspace();
+  const effMonths = useOutcomeMonths();
   const { data, loading, error, reload } = useApi<ChurnClv>("/api/churn-clv");
   if (loading && !data) return <LoadingBlock label="Loading churn & CLV artefacts…" />;
   if (error) return <ErrorBlock message={error} onRetry={reload} />;
@@ -68,70 +82,107 @@ export default function ChurnClvPage() {
 
   const churn = data.churn;
   const clv = data.clv;
-  const bestClf = churn.comparison[churn.best_model];
-  const bestClv = clv.comparison[clv.best_model];
+  const setup = data.modeling_setup;
+  const churnComparison = churn.comparison ?? {};
+  const clvComparison = clv.comparison ?? {};
+  const bestClf = churnComparison[churn.best_model] ?? Object.values(churnComparison)[0];
+  const bestClvEntry =
+    Object.entries(clvComparison).find(([k]) => k === clv.best_model) ??
+    Object.entries(clvComparison).sort((a, b) => (a[1].mae ?? 0) - (b[1].mae ?? 0))[0];
+  const bestClv = bestClvEntry?.[1];
+  const baselineEntry = Object.entries(clvComparison).find(([k]) => /baseline/i.test(k));
 
-  const churnRows = Object.entries(churn.comparison).map(([name, m]) => ({ name: shortModel(name), ...m, isBest: name === churn.best_model }));
-  const clvRows = Object.entries(clv.comparison).map(([name, m]) => ({ name, ...m, isBest: name === clv.best_model }));
-  const maxClvMae = Math.max(...clvRows.map((r) => r.mae));
+  const churnRows = Object.entries(churnComparison).map(([name, m]) => ({
+    name: shortModel(name),
+    ...m,
+    isBest: name === churn.best_model,
+  }));
+  const churnByAuc = [...churnRows].sort((a, b) => (b.roc_auc ?? 0) - (a.roc_auc ?? 0));
+  const clvRows = Object.entries(clvComparison).map(([name, m]) => ({ name, ...m, isBest: name === clv.best_model }));
+  const maxClvMae = Math.max(1, ...clvRows.map((r) => r.mae ?? 0));
 
-  const calibrationRows = churn.calibration.map((c) => ({
+  const calibration = churn.calibration ?? [];
+  const maxBin = Math.max(1, ...calibration.map((c) => c.bin));
+  const calibrationRows = calibration.map((c) => ({
     ...c,
     label: `Q${c.bin}`,
     predicted_pct: Math.round(c.mean_predicted * 1000) / 10,
     actual_pct: Math.round(c.actual_churn_rate * 1000) / 10,
   }));
 
-  const segClv = [...clv.segment_clv];
-  const segPalette: Record<string, string> = {
-    Champions: "#3B9181",
-    "Loyal Customers": "#3B82F6",
-    "New & Promising": "#8B5CF6",
-    "At Risk": "#F8AF1C",
-    "Occasional / Regulars": "#4734F6",
-    Hibernating: "#F43F5E",
-  };
+  const segClv = [...(clv.segment_clv ?? [])];
+  const bands = churn.risk_bands ?? [];
+  const topRisk = data.top_risk ?? [];
+  const topClv = data.top_clv ?? [];
+  const winback = data.priority_winback_targets ?? [];
+  const clvImportance = clv.feature_importance ?? [];
+  const churnImportance = churn.feature_importance ?? [];
 
   return (
     <div className="page">
+      <div className="page-actions">
+        <DownloadButton
+          label="Export customers CSV"
+          icon={<Download size={14} />}
+          title="Download all scored customers"
+          onDownload={() =>
+            downloadFile(`/api/workspaces/${encodeURIComponent(ws.activeId)}/exports/customers.csv?${new URLSearchParams({
+              sort: "clv_pred",
+              order: "desc",
+            }).toString()}`, { workspace: null, fallbackName: "customers.csv" })
+          }
+        />
+        <DownloadButton
+          label="Export win-back targets CSV"
+          icon={<Download size={14} />}
+          title="Download prioritised win-back targets"
+          onDownload={() =>
+            downloadFile(`/api/workspaces/${encodeURIComponent(ws.activeId)}/exports/targets.csv`, {
+              workspace: null,
+              fallbackName: "targets.csv",
+            })
+          }
+        />
+      </div>
+
       <section className="kpi-grid kpi-grid-4">
         <StatCard
           label={`Churn model ROC-AUC · ${shortModel(churn.best_model)}`}
-          value={bestClf.roc_auc.toFixed(3)}
+          value={(bestClf?.roc_auc ?? 0).toFixed(3)}
           icon={<ShieldAlert size={18} />}
           accent="rose"
-          delta={`PR-AUC ${bestClf.pr_auc.toFixed(3)}`}
+          delta={`PR-AUC ${(bestClf?.pr_auc ?? 0).toFixed(3)}`}
           deltaTone="flat"
-          sub={`Brier ${bestClf.brier.toFixed(3)} · recall@top-20% ${pct(bestClf.recall_top20pct * 100, 1)}`}
+          sub={`Brier ${(bestClf?.brier ?? 0).toFixed(3)} · recall@top-20% ${pct((bestClf?.recall_top20pct ?? 0) * 100, 1)}`}
         />
         <StatCard
           label={`CLV model MAE · ${clv.best_model.replace("Two-part ratio ", "")}`}
-          value={gbp(bestClv.mae)}
-          icon={<BadgePoundSterling size={18} />}
+          value={gbp(bestClv?.mae ?? 0)}
+          icon={<Wallet size={18} />}
           accent="teal"
-          delta={`R² ${bestClv.r2?.toFixed(3)}`}
+          delta={`R² ${bestClv?.r2 != null ? bestClv.r2.toFixed(3) : "—"}`}
           deltaTone="flat"
-          sub={`vs ${gbp(clv.comparison["Historic spend baseline"].mae)} historic-spend baseline`}
+          sub={baselineEntry ? `vs ${gbp(baselineEntry[1].mae)} historic-spend baseline` : "Lower MAE is better"}
         />
         <StatCard
-          label="Predicted 12-month CLV (portfolio)"
-          value={gbpCompact(clv.total_predicted_clv)}
+          label={`Predicted ${effMonths}-month CLV (portfolio)`}
+          value={gbpCompact(clv.total_predicted_clv ?? 0)}
           icon={<Target size={18} />}
           accent="indigo"
           sub={`Across ${num(segClv.reduce((s, x) => s + x.customers, 0))} scored customers`}
         />
         <StatCard
           label="Average predicted CLV"
-          value={gbp(clv.avg_predicted_clv)}
+          value={gbp(clv.avg_predicted_clv ?? 0)}
           icon={<Crosshair size={18} />}
           accent="amber"
-          sub={`Holdout churn rate ${pct(data.modeling_setup.churn_rate_test * 100, 1)} (12 months)`}
+          sub={`Holdout churn rate ${pct((setup?.churn_rate_test ?? 0) * 100, 1)} (${effMonths} months) · ${num(setup?.test_customers ?? 0)} test customers`}
         />
       </section>
 
       <section className="risk-grid">
-        {churn.risk_bands.map((b) => {
-          const meta = BAND_META[b.band];
+        {bands.map((b) => {
+          const meta = bandMeta(b.band);
           return (
             <div className="risk-card" key={b.band} style={{ ["--band" as any]: meta.color }}>
               <div className="risk-card-top">
@@ -158,241 +209,312 @@ export default function ChurnClvPage() {
       </section>
 
       <section className="grid grid-2">
-        <ChartCard title="Churn model comparison" subtitle="Holdout set (20% stratified split, n = 848) · higher AUC / PR-AUC is better">
-          <ResponsiveContainer width="100%" height={230}>
-            <BarChart data={churnRows} margin={{ top: 8, right: 8, left: -12, bottom: 0 }} barGap={4}>
-              <CartesianGrid stroke="rgba(22,18,16,0.07)" vertical={false} />
-              <XAxis dataKey="name" tick={{ fill: "#646A78", fontSize: 12 }} axisLine={false} tickLine={false} />
-              <YAxis domain={[0, 1]} tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} />
-              <Tooltip content={<ChartTooltip formatter={(v: number) => v.toFixed(4)} />} cursor={{ fill: "rgba(71,52,246,0.05)" }} />
-              <Legend
-                payload={[
-                  { value: "ROC-AUC (best: teal)", type: "square", color: "#4734F6" },
-                  { value: "PR-AUC (best: amber)", type: "square", color: "#F8AF1C" },
-                ]}
-                wrapperStyle={{ fontSize: 12, color: "#646A78" }}
-              />
-              <Bar dataKey="roc_auc" name="ROC-AUC" radius={[5, 5, 0, 0]} maxBarSize={38}>
-                {churnRows.map((r, i) => (
-                  <Cell key={i} fill={r.isBest ? "#3B9181" : "rgba(71,52,246,0.65)"} />
-                ))}
-              </Bar>
-              <Bar dataKey="pr_auc" name="PR-AUC" radius={[5, 5, 0, 0]} maxBarSize={38}>
-                {churnRows.map((r, i) => (
-                  <Cell key={i} fill={r.isBest ? "#F8AF1C" : "rgba(248,175,28,0.4)"} />
-                ))}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-          <div className="table-wrap mt-sm">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Model</th>
-                  <th className="num">ROC-AUC</th>
-                  <th className="num">PR-AUC</th>
-                  <th className="num">Brier</th>
-                  <th className="num">Recall@20%</th>
-                </tr>
-              </thead>
-              <tbody>
-                {churnRows.map((r) => (
-                  <tr key={r.name} className={r.isBest ? "row-best" : ""}>
-                    <td className="strong">
-                      {r.name} {r.isBest && <span className="tag tag-good">selected</span>}
-                    </td>
-                    <td className="num strong">{r.roc_auc.toFixed(4)}</td>
-                    <td className="num">{r.pr_auc.toFixed(4)}</td>
-                    <td className="num">{r.brier.toFixed(4)}</td>
-                    <td className="num">{pct(r.recall_top20pct * 100, 1)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+        <ChartCard
+          title="Churn model comparison"
+          subtitle={`Holdout set (n = ${num(setup?.test_customers ?? 0)}, stratified split) · higher AUC / PR-AUC is better`}
+        >
+          {churnRows.length === 0 ? (
+            <EmptyBlock message="No churn model comparison is available." />
+          ) : (
+            <>
+              <ResponsiveContainer width="100%" height={230}>
+                <BarChart data={churnRows} margin={{ top: 8, right: 8, left: -12, bottom: 0 }} barGap={4}>
+                  <CartesianGrid stroke="rgba(22,18,16,0.07)" vertical={false} />
+                  <XAxis dataKey="name" tick={{ fill: "#646A78", fontSize: 12 }} axisLine={false} tickLine={false} />
+                  <YAxis domain={[0, 1]} tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <Tooltip content={<ChartTooltip formatter={(v: number) => v.toFixed(4)} />} cursor={{ fill: "rgba(71,52,246,0.05)" }} />
+                  <Legend
+                    payload={[
+                      { value: "ROC-AUC", type: "square", color: "#4734F6" },
+                      { value: "PR-AUC", type: "square", color: "#F8AF1C" },
+                    ]}
+                    wrapperStyle={{ fontSize: 12, color: "#646A78" }}
+                  />
+                  <Bar dataKey="roc_auc" name="ROC-AUC" radius={[5, 5, 0, 0]} maxBarSize={38}>
+                    {churnRows.map((r, i) => (
+                      <Cell key={i} fill={r.isBest ? "#3B9181" : "rgba(71,52,246,0.65)"} />
+                    ))}
+                  </Bar>
+                  <Bar dataKey="pr_auc" name="PR-AUC" radius={[5, 5, 0, 0]} maxBarSize={38}>
+                    {churnRows.map((r, i) => (
+                      <Cell key={i} fill={r.isBest ? "#F8AF1C" : "rgba(248,175,28,0.4)"} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+              <div className="table-wrap mt-sm">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Model</th>
+                      <th className="num">ROC-AUC</th>
+                      <th className="num">PR-AUC</th>
+                      <th className="num">Brier</th>
+                      <th className="num">Recall@20%</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {churnRows.map((r) => (
+                      <tr key={r.name} className={r.isBest ? "row-best" : ""}>
+                        <td className="strong">
+                          {r.name} {r.isBest && <span className="tag tag-good">selected</span>}
+                        </td>
+                        <td className="num strong">{(r.roc_auc ?? 0).toFixed(4)}</td>
+                        <td className="num">{(r.pr_auc ?? 0).toFixed(4)}</td>
+                        <td className="num">{(r.brier ?? 0).toFixed(4)}</td>
+                        <td className="num">{pct((r.recall_top20pct ?? 0) * 100, 1)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
           <InfoNote>
-            A regularised logistic regression edges out the gradient-boosted trees on holdout AUC (0.788 vs 0.784), so the simpler,
-            more interpretable model is deployed. The gap is small — either would be defensible.
+            {churnByAuc.length > 1 ? (
+              <>
+                <strong>{shortModel(churn.best_model)}</strong> leads on holdout ROC-AUC ({churnByAuc[0].roc_auc.toFixed(3)} vs{" "}
+                {churnByAuc[1].roc_auc.toFixed(3)} for {churnByAuc[1].name}). Every candidate is trained on the same split and scored
+                on ROC-AUC, PR-AUC and Brier; the selected model is the one the pipeline ships for scoring.
+              </>
+            ) : (
+              <>
+                <strong>{shortModel(churn.best_model)}</strong> is used for scoring churn risk, with ROC-AUC{" "}
+                {churnByAuc[0]?.roc_auc.toFixed(3)} on the holdout set.
+              </>
+            )}
           </InfoNote>
         </ChartCard>
 
-        <ChartCard title="Is the churn probability calibrated?" subtitle="Holdout test customers grouped into 5 equal bins by predicted risk · predicted vs actual churn rate">
-          <ResponsiveContainer width="100%" height={250}>
-            <BarChart data={calibrationRows} margin={{ top: 8, right: 8, left: -8, bottom: 0 }} barGap={4}>
-              <CartesianGrid stroke="rgba(22,18,16,0.07)" vertical={false} />
-              <XAxis dataKey="label" tick={{ fill: "#646A78", fontSize: 12 }} axisLine={false} tickLine={false} />
-              <YAxis tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `${v}%`} />
-              <Tooltip content={<ChartTooltip formatter={(v: number) => `${v.toFixed(1)}%`} />} cursor={{ fill: "rgba(71,52,246,0.05)" }} />
-              <Legend wrapperStyle={{ fontSize: 12, color: "#646A78" }} />
-              <Bar dataKey="predicted_pct" name="Predicted" fill="rgba(71,52,246,0.8)" radius={[5, 5, 0, 0]} maxBarSize={30} />
-              <Bar dataKey="actual_pct" name="Actual churn" fill="#3B9181" radius={[5, 5, 0, 0]} maxBarSize={30} />
-            </BarChart>
-          </ResponsiveContainer>
-          <div className="table-wrap mt-sm">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Risk bin</th>
-                  <th className="num">Customers</th>
-                  <th className="num">Mean predicted</th>
-                  <th className="num">Actual churn</th>
-                </tr>
-              </thead>
-              <tbody>
-                {churn.calibration.map((c) => (
-                  <tr key={c.bin}>
-                    <td className="strong">Q{c.bin} {c.bin === 1 ? "(lowest)" : c.bin === 5 ? "(highest)" : ""}</td>
-                    <td className="num">{num(c.n)}</td>
-                    <td className="num">{pct(c.mean_predicted * 100, 1)}</td>
-                    <td className="num strong">{pct(c.actual_churn_rate * 100, 1)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+        <ChartCard
+          title="Is the churn probability calibrated?"
+          subtitle={`Holdout test customers grouped into ${calibration.length} equal bins by predicted risk · predicted vs actual churn rate`}
+        >
+          {calibration.length === 0 ? (
+            <EmptyBlock message="No calibration data is available." />
+          ) : (
+            <>
+              <ResponsiveContainer width="100%" height={250}>
+                <BarChart data={calibrationRows} margin={{ top: 8, right: 8, left: -8, bottom: 0 }} barGap={4}>
+                  <CartesianGrid stroke="rgba(22,18,16,0.07)" vertical={false} />
+                  <XAxis dataKey="label" tick={{ fill: "#646A78", fontSize: 12 }} axisLine={false} tickLine={false} />
+                  <YAxis tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `${v}%`} />
+                  <Tooltip content={<ChartTooltip formatter={(v: number) => `${v.toFixed(1)}%`} />} cursor={{ fill: "rgba(71,52,246,0.05)" }} />
+                  <Legend wrapperStyle={{ fontSize: 12, color: "#646A78" }} />
+                  <Bar dataKey="predicted_pct" name="Predicted" fill="rgba(71,52,246,0.8)" radius={[5, 5, 0, 0]} maxBarSize={30} />
+                  <Bar dataKey="actual_pct" name="Actual churn" fill="#3B9181" radius={[5, 5, 0, 0]} maxBarSize={30} />
+                </BarChart>
+              </ResponsiveContainer>
+              <div className="table-wrap mt-sm">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Risk bin</th>
+                      <th className="num">Customers</th>
+                      <th className="num">Mean predicted</th>
+                      <th className="num">Actual churn</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {calibration.map((c) => (
+                      <tr key={c.bin}>
+                        <td className="strong">
+                          Q{c.bin} {c.bin === 1 ? "(lowest)" : c.bin === maxBin ? "(highest)" : ""}
+                        </td>
+                        <td className="num">{num(c.n)}</td>
+                        <td className="num">{pct(c.mean_predicted * 100, 1)}</td>
+                        <td className="num strong">{pct(c.actual_churn_rate * 100, 1)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
           <InfoNote>
-            Predicted probabilities track observed churn closely across the risk spectrum — important when scoring the live customer
-            base rather than just ranking customers.
+            Predicted probabilities should track observed churn across the risk spectrum — that matters when scoring the live customer
+            base, not just ranking customers. The closer the bars match, the more trustworthy the probability is.
           </InfoNote>
         </ChartCard>
       </section>
 
       <section className="grid grid-2">
         <ChartCard title="What drives churn?" subtitle={`Top features of the ${shortModel(churn.best_model)} churn model (normalised importance, %)`}>
-          <div className="imp-list">
-            {churn.feature_importance.map((f, i) => (
-              <div className="imp-row" key={f.feature}>
-                <span className="imp-rank">{i + 1}</span>
-                <span className="imp-name">{f.feature}</span>
-                <div className="imp-track">
-                  <div
-                    className="imp-fill"
-                    style={{
-                      width: `${(f.importance_pct / churn.feature_importance[0].importance_pct) * 100}%`,
-                      background: i < 3 ? "linear-gradient(90deg,#F43F5E,#F8AF1C)" : "rgba(71,52,246,0.8)",
-                    }}
-                  />
+          {churnImportance.length === 0 ? (
+            <EmptyBlock message="No churn feature importance is available." />
+          ) : (
+            <div className="imp-list">
+              {churnImportance.map((f, i) => (
+                <div className="imp-row" key={f.feature}>
+                  <span className="imp-rank">{i + 1}</span>
+                  <span className="imp-name">{f.feature}</span>
+                  <div className="imp-track">
+                    <div
+                      className="imp-fill"
+                      style={{
+                        width: `${Math.max(2, (f.importance_pct / Math.max(0.01, churnImportance[0].importance_pct)) * 100)}%`,
+                        background: i < 3 ? "linear-gradient(90deg,#F43F5E,#F8AF1C)" : "rgba(71,52,246,0.8)",
+                      }}
+                    />
+                  </div>
+                  <span className="imp-val">{pct(f.importance_pct, 1)}</span>
                 </div>
-                <span className="imp-val">{pct(f.importance_pct, 1)}</span>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
           <p className="fine-print">
-            Recency and recent activity dominate: customers whose last order is far behind their normal buying rhythm are the most
-            likely to lapse. Spend level matters less than <em>momentum</em> — which is why the model combines recency, order-rate and
-            90-day activity features.
+            The bars show each feature's share of the model's predictive power. Recency and recent-activity features typically
+            dominate churn risk — customers whose last order is far behind their usual buying rhythm are the most likely to lapse,
+            and spend level matters less than momentum.
           </p>
         </ChartCard>
 
         <ChartCard title="CLV model comparison" subtitle="Holdout MAE — lower is better · two-part ratio model = P(active) × historic spend × predicted growth ratio">
-          <ResponsiveContainer width="100%" height={230}>
-            <BarChart data={clvRows} layout="vertical" margin={{ top: 4, right: 24, left: 8, bottom: 0 }}>
-              <CartesianGrid stroke="rgba(22,18,16,0.07)" horizontal={false} />
-              <XAxis type="number" tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `£${v}`} />
-              <YAxis type="category" dataKey="name" width={150} tick={{ fill: "#646A78", fontSize: 11 }} axisLine={false} tickLine={false} />
-              <Tooltip content={<ChartTooltip formatter={(v: number) => gbp(v, 2)} />} cursor={{ fill: "rgba(71,52,246,0.05)" }} />
-              <Bar dataKey="mae" name="MAE" radius={[0, 6, 6, 0]} maxBarSize={24}>
-                {clvRows.map((r, i) => (
-                  <Cell key={i} fill={r.isBest ? "#3B9181" : r.name.includes("baseline") || r.name.includes("x P(active)") ? "rgba(148,163,184,0.55)" : "rgba(71,52,246,0.75)"} />
-                ))}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-          <div className="table-wrap mt-sm">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Model</th>
-                  <th className="num">MAE</th>
-                  <th className="num">RMSE</th>
-                  <th className="num">R²</th>
-                  <th className="num">vs best</th>
-                </tr>
-              </thead>
-              <tbody>
-                {clvRows.map((r) => (
-                  <tr key={r.name} className={r.isBest ? "row-best" : ""}>
-                    <td className="strong">
-                      {r.name} {r.isBest && <span className="tag tag-good">selected</span>}
-                    </td>
-                    <td className="num strong">{gbp(r.mae, 0)}</td>
-                    <td className="num">{gbp(r.rmse, 0)}</td>
-                    <td className="num">{r.r2?.toFixed(3)}</td>
-                    <td className="num muted">{r.isBest ? "—" : `+${gbp(r.mae - bestClv.mae, 0)}`}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <InfoNote>{clv.method}</InfoNote>
+          {clvRows.length === 0 ? (
+            <EmptyBlock message="No CLV model comparison is available." />
+          ) : (
+            <>
+              <ResponsiveContainer width="100%" height={230}>
+                <BarChart data={clvRows} layout="vertical" margin={{ top: 4, right: 24, left: 8, bottom: 0 }}>
+                  <CartesianGrid stroke="rgba(22,18,16,0.07)" horizontal={false} />
+                  <XAxis type="number" tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={axisMoney} />
+                  <YAxis type="category" dataKey="name" width={150} tick={{ fill: "#646A78", fontSize: 11 }} axisLine={false} tickLine={false} />
+                  <Tooltip content={<ChartTooltip formatter={(v: number) => gbp(v, 2)} />} cursor={{ fill: "rgba(71,52,246,0.05)" }} />
+                  <Bar dataKey="mae" name="MAE" radius={[0, 6, 6, 0]} maxBarSize={24}>
+                    {clvRows.map((r, i) => (
+                      <Cell
+                        key={i}
+                        fill={
+                          r.isBest
+                            ? "#3B9181"
+                            : r.name.includes("baseline") || r.name.includes("x P(active)")
+                              ? "rgba(148,163,184,0.55)"
+                              : "rgba(71,52,246,0.75)"
+                        }
+                      />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+              <div className="table-wrap mt-sm">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Model</th>
+                      <th className="num">MAE</th>
+                      <th className="num">RMSE</th>
+                      <th className="num">R²</th>
+                      <th className="num">vs best</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {clvRows.map((r) => (
+                      <tr key={r.name} className={r.isBest ? "row-best" : ""}>
+                        <td className="strong">
+                          {r.name} {r.isBest && <span className="tag tag-good">selected</span>}
+                        </td>
+                        <td className="num strong">{gbp(r.mae, 0)}</td>
+                        <td className="num">{gbp(r.rmse, 0)}</td>
+                        <td className="num">{r.r2 != null ? r.r2.toFixed(3) : "—"}</td>
+                        <td className="num muted">{r.isBest ? "—" : `+${gbp(Math.max(0, (r.mae ?? 0) - (bestClv?.mae ?? 0)), 0)}`}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+          <InfoNote>
+            {clv.method ||
+              `The two-part ratio model predicts whether each customer stays active, then multiplies by historic spend and an expected growth ratio. Errors are measured in ${ws.detail?.config?.currency ?? "currency"} on held-out customers.`}
+          </InfoNote>
         </ChartCard>
       </section>
 
       <section className="grid grid-2">
-        <ChartCard title="Average predicted CLV by segment" subtitle="12-month future spend estimate — Champions carry the highest expected value">
-          <ResponsiveContainer width="100%" height={250}>
-            <BarChart data={segClv} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-              <CartesianGrid stroke="rgba(22,18,16,0.07)" vertical={false} />
-              <XAxis dataKey="segment" tick={{ fill: "#646A78", fontSize: 11 }} axisLine={false} tickLine={false} interval={0} tickFormatter={(v: string) => v.replace("Occasional / Regulars", "Occasional").replace("Loyal Customers", "Loyal")} />
-              <YAxis tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `£${v}`} width={48} />
-              <Tooltip content={<ChartTooltip formatter={(v: number) => gbp(v, 0)} />} cursor={{ fill: "rgba(71,52,246,0.05)" }} />
-              <Bar dataKey="avg_clv" name="Avg predicted CLV" radius={[6, 6, 0, 0]} maxBarSize={46}>
-                {segClv.map((s, i) => (
-                  <Cell key={i} fill={segPalette[s.segment] ?? "#B4BDCA"} />
-                ))}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-          <div className="table-wrap mt-sm">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Segment</th>
-                  <th className="num">Customers</th>
-                  <th className="num">Avg CLV</th>
-                  <th className="num">Avg historic spend</th>
-                  <th className="num">Avg churn prob</th>
-                </tr>
-              </thead>
-              <tbody>
-                {segClv.map((s) => (
-                  <tr key={s.segment}>
-                    <td className="strong"><span className="seg-dot" style={{ background: segPalette[s.segment] ?? "#B4BDCA" }} /> {s.segment}</td>
-                    <td className="num">{num(s.customers)}</td>
-                    <td className="num strong">{gbp(s.avg_clv)}</td>
-                    <td className="num">{gbp(s.avg_hist_monetary)}</td>
-                    <td className="num">{pct(s.avg_churn_prob * 100, 1)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+        <ChartCard title="Average predicted CLV by segment" subtitle={`${effMonths}-month future spend estimate — higher-value segments carry the most expected value`}>
+          {segClv.length === 0 ? (
+            <EmptyBlock message="No segment CLV breakdown is available." />
+          ) : (
+            <>
+              <ResponsiveContainer width="100%" height={250}>
+                <BarChart data={segClv} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
+                  <CartesianGrid stroke="rgba(22,18,16,0.07)" vertical={false} />
+                  <XAxis
+                    dataKey="segment"
+                    tick={{ fill: "#646A78", fontSize: 11 }}
+                    axisLine={false}
+                    tickLine={false}
+                    interval={0}
+                    tickFormatter={(v: string) => v.replace("Occasional / Regulars", "Occasional").replace("Loyal Customers", "Loyal")}
+                  />
+                  <YAxis tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={axisMoney} width={62} />
+                  <Tooltip content={<ChartTooltip formatter={(v: number) => gbp(v, 0)} />} cursor={{ fill: "rgba(71,52,246,0.05)" }} />
+                  <Bar dataKey="avg_clv" name="Avg predicted CLV" radius={[6, 6, 0, 0]} maxBarSize={46}>
+                    {segClv.map((s, i) => (
+                      <Cell key={i} fill={segmentColor(s.segment)} />
+                    ))}
+                  </Bar>
+                </BarChart>
+              </ResponsiveContainer>
+              <div className="table-wrap mt-sm">
+                <table className="table">
+                  <thead>
+                    <tr>
+                      <th>Segment</th>
+                      <th className="num">Customers</th>
+                      <th className="num">Avg CLV</th>
+                      <th className="num">Avg historic spend</th>
+                      <th className="num">Avg churn prob</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {segClv.map((s) => (
+                      <tr key={s.segment}>
+                        <td className="strong">
+                          <span className="seg-dot" style={{ background: segmentColor(s.segment) }} /> {s.segment}
+                        </td>
+                        <td className="num">{num(s.customers)}</td>
+                        <td className="num strong">{gbp(s.avg_clv)}</td>
+                        <td className="num">{gbp(s.avg_hist_monetary)}</td>
+                        <td className="num">{pct(s.avg_churn_prob * 100, 1)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
         </ChartCard>
 
-        <ChartCard title="What drives predicted CLV?" subtitle="Feature importance of the growth-ratio model (LightGBM gain share, %)">
-          <div className="imp-list">
-            {clv.feature_importance.map((f, i) => (
-              <div className="imp-row" key={f.feature}>
-                <span className="imp-rank">{i + 1}</span>
-                <span className="imp-name">{f.feature}</span>
-                <div className="imp-track">
-                  <div
-                    className="imp-fill"
-                    style={{
-                      width: `${(f.importance_pct / clv.feature_importance[0].importance_pct) * 100}%`,
-                      background: i < 3 ? "linear-gradient(90deg,#3B9181,#3B82F6)" : "rgba(71,52,246,0.8)",
-                    }}
-                  />
+        <ChartCard title="What drives predicted CLV?" subtitle="Feature importance of the CLV model (share of total gain, %)">
+          {clvImportance.length === 0 ? (
+            <EmptyBlock message="No CLV feature importance is available." />
+          ) : (
+            <div className="imp-list">
+              {clvImportance.map((f, i) => (
+                <div className="imp-row" key={f.feature}>
+                  <span className="imp-rank">{i + 1}</span>
+                  <span className="imp-name">{f.feature}</span>
+                  <div className="imp-track">
+                    <div
+                      className="imp-fill"
+                      style={{
+                        width: `${Math.max(2, (f.importance_pct / Math.max(0.01, clvImportance[0].importance_pct)) * 100)}%`,
+                        background: i < 3 ? "linear-gradient(90deg,#3B9181,#3B82F6)" : "rgba(71,52,246,0.8)",
+                      }}
+                    />
+                  </div>
+                  <span className="imp-val">{pct(f.importance_pct, 1)}</span>
                 </div>
-                <span className="imp-val">{pct(f.importance_pct, 1)}</span>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
           <InfoNote>
-            <strong>How CLV is estimated:</strong> first, P(active next 12 months) is predicted by the churn model. A LightGBM regressor
-            trained only on customers who stayed active estimates their <em>growth ratio</em> (future 12-month spend ÷ historic spend).{" "}
-            <strong>CLV = P(active) × historic spend × growth ratio</strong>. This mirrors observed spend far better than fitting a
-            single regressor on zero-inflated future spend.
+            <strong>How CLV is estimated:</strong> first, P(active for the next {effMonths} months) is predicted by the churn model. A
+            regressor trained only on customers who stayed active estimates their <em>growth ratio</em> (future {effMonths}-month spend
+            ÷ historic spend). <strong>CLV = P(active) × historic spend × growth ratio</strong>. This mirrors observed spend better
+            than fitting a single regressor on zero-inflated future spend.
           </InfoNote>
         </ChartCard>
       </section>
@@ -400,64 +522,72 @@ export default function ChurnClvPage() {
       <section className="grid grid-2">
         <ChartCard title="Highest churn risk" subtitle="Top 12 customers by predicted churn probability — verify before contacting; some are long-lapsed">
           <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Customer</th>
-                  <th>Segment</th>
-                  <th className="num">Churn risk</th>
-                  <th className="num">Predicted CLV</th>
-                  <th className="num">Historic spend</th>
-                  <th className="num">Recency</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.top_risk.slice(0, 12).map((c) => (
-                  <tr key={c.customer_id}>
-                    <td className="strong">#{c.customer_id}<div className="cell-sub">{c.country}</div></td>
-                    <td className="muted">{c.segment}</td>
-                    <td className="num">
-                      <div className="risk-cell">
-                        <MiniBar value={c.churn_prob * 100} color={c.churn_prob >= 0.75 ? "#F43F5E" : "#F8AF1C"} />
-                        <span>{pct(c.churn_prob * 100, 0)}</span>
-                      </div>
-                    </td>
-                    <td className="num">{gbp(c.clv_pred)}</td>
-                    <td className="num">{gbp(c.monetary)}</td>
-                    <td className="num">{num(c.recency_days)}d</td>
+            {topRisk.length === 0 ? (
+              <EmptyBlock message="No high-risk customers are available." />
+            ) : (
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Customer</th>
+                    <th>Segment</th>
+                    <th className="num">Churn risk</th>
+                    <th className="num">Predicted CLV</th>
+                    <th className="num">Historic spend</th>
+                    <th className="num">Recency</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {topRisk.slice(0, 12).map((c) => (
+                    <tr key={c.customer_id}>
+                      <td className="strong">#{c.customer_id}<div className="cell-sub">{c.country}</div></td>
+                      <td className="muted">{c.segment}</td>
+                      <td className="num">
+                        <div className="risk-cell">
+                          <MiniBar value={c.churn_prob * 100} color={c.churn_prob >= 0.75 ? "#F43F5E" : "#F8AF1C"} />
+                          <span>{pct(c.churn_prob * 100, 0)}</span>
+                        </div>
+                      </td>
+                      <td className="num">{gbp(c.clv_pred)}</td>
+                      <td className="num">{gbp(c.monetary)}</td>
+                      <td className="num">{num(c.recency_days)}d</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
         </ChartCard>
 
-        <ChartCard title="Highest predicted CLV" subtitle="Top 12 customers by expected 12-month spend — protect these relationships">
+        <ChartCard title="Highest predicted CLV" subtitle={`Top 12 customers by expected ${effMonths}-month spend — protect these relationships`}>
           <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Customer</th>
-                  <th>Segment</th>
-                  <th className="num">Predicted CLV</th>
-                  <th className="num">Churn prob</th>
-                  <th className="num">Historic spend</th>
-                  <th className="num">Orders</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.top_clv.slice(0, 12).map((c) => (
-                  <tr key={c.customer_id}>
-                    <td className="strong">#{c.customer_id}<div className="cell-sub">{c.country}</div></td>
-                    <td className="muted">{c.segment}</td>
-                    <td className="num strong">{gbp(c.clv_pred)}</td>
-                    <td className="num"><Pill tone={riskTone(c.churn_prob)}>{pct(c.churn_prob * 100, 0)}</Pill></td>
-                    <td className="num">{gbp(c.monetary)}</td>
-                    <td className="num">{num(c.frequency)}</td>
+            {topClv.length === 0 ? (
+              <EmptyBlock message="No high-CLV customers are available." />
+            ) : (
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Customer</th>
+                    <th>Segment</th>
+                    <th className="num">Predicted CLV</th>
+                    <th className="num">Churn prob</th>
+                    <th className="num">Historic spend</th>
+                    <th className="num">Orders</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {topClv.slice(0, 12).map((c) => (
+                    <tr key={c.customer_id}>
+                      <td className="strong">#{c.customer_id}<div className="cell-sub">{c.country}</div></td>
+                      <td className="muted">{c.segment}</td>
+                      <td className="num strong">{gbp(c.clv_pred)}</td>
+                      <td className="num"><Pill tone={riskTone(c.churn_prob)}>{pct(c.churn_prob * 100, 0)}</Pill></td>
+                      <td className="num">{gbp(c.monetary)}</td>
+                      <td className="num">{num(c.frequency)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
           </div>
         </ChartCard>
       </section>
@@ -465,32 +595,37 @@ export default function ChurnClvPage() {
       <ChartCard
         title="Priority win-back targets"
         subtitle="High-value customers with churn probability ≥ 60% and above-median historic spend, ranked by predicted CLV — the best list for a retention campaign"
-        right={<Pill tone="warn"><Flame size={12} /> {data.priority_winback_targets.length} priority accounts</Pill>}
+        right={<Pill tone="warn"><Flame size={12} /> {winback.length} priority accounts</Pill>}
       >
-        <div className="winback-grid">
-          {data.priority_winback_targets.map((c) => (
-            <div className="winback-card" key={c.customer_id}>
-              <div className="winback-head">
-                <strong>#{c.customer_id}</strong>
-                <Pill tone={riskTone(c.churn_prob)}>{pct(c.churn_prob * 100, 0)} churn</Pill>
+        {winback.length === 0 ? (
+          <EmptyBlock message="No customers meet the high-risk, high-value win-back criteria for this dataset." />
+        ) : (
+          <div className="winback-grid">
+            {winback.map((c) => (
+              <div className="winback-card" key={c.customer_id}>
+                <div className="winback-head">
+                  <strong>#{c.customer_id}</strong>
+                  <Pill tone={riskTone(c.churn_prob)}>{pct(c.churn_prob * 100, 0)} churn</Pill>
+                </div>
+                <div className="winback-seg">{c.segment}</div>
+                <div className="winback-stats">
+                  <div><span>Predicted CLV</span><strong>{gbp(c.clv_pred)}</strong></div>
+                  <div><span>Historic spend</span><strong>{gbp(c.monetary)}</strong></div>
+                  <div><span>Last order</span><strong>{num(c.recency_days)}d ago</strong></div>
+                </div>
               </div>
-              <div className="winback-seg">{c.segment}</div>
-              <div className="winback-stats">
-                <div><span>Predicted CLV</span><strong>{gbp(c.clv_pred)}</strong></div>
-                <div><span>Historic spend</span><strong>{gbp(c.monetary)}</strong></div>
-                <div><span>Last order</span><strong>{num(c.recency_days)}d ago</strong></div>
-              </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        )}
       </ChartCard>
 
-      <CustomerExplorer />
+      <CustomerExplorer maxClvMae={maxClvMae} />
     </div>
   );
 }
 
-function CustomerExplorer() {
+function CustomerExplorer({ maxClvMae: _maxClvMae }: { maxClvMae?: number }) {
+  const ws = useWorkspace();
   const filters = useApi<CustomerFilters>("/api/customers/filters");
   const [segment, setSegment] = useState("");
   const [risk, setRisk] = useState("");
@@ -506,7 +641,7 @@ function CustomerExplorer() {
     setPage(0);
   }, [segment, risk, minChurn, sort, order, search]);
 
-  const query = useMemo(() => {
+  const filterParams = useMemo(() => {
     const p = new URLSearchParams();
     if (segment) p.set("segment", segment);
     if (risk) p.set("risk_band", risk);
@@ -514,10 +649,15 @@ function CustomerExplorer() {
     if (search) p.set("search", search);
     p.set("sort", sort);
     p.set("order", order);
+    return p;
+  }, [segment, risk, minChurn, search, sort, order]);
+
+  const query = useMemo(() => {
+    const p = new URLSearchParams(filterParams);
     p.set("limit", String(limit));
     p.set("offset", String(page * limit));
     return `/api/customers?${p.toString()}`;
-  }, [segment, risk, minChurn, search, sort, order, page]);
+  }, [filterParams, page]);
 
   const { data: list, loading: listLoading, error: listError, reload } = useApi<CustomerList>(query);
   const [detailId, setDetailId] = useState<number | null>(null);
@@ -530,11 +670,29 @@ function CustomerExplorer() {
     setSearch(searchInput.trim());
   };
 
+  const exportPath = (kind: "customers" | "targets") =>
+    `/api/workspaces/${encodeURIComponent(ws.activeId)}/exports/${kind}.csv?${filterParams.toString()}`;
+
   return (
     <ChartCard
       title="Customer explorer"
-      subtitle="Search and filter all scored customers — click a row to see the full profile behind its score"
-      right={<Pill tone="teal">{num(total)} matching customers</Pill>}
+      subtitle="Search and filter all scored customers — click a row to see the full profile behind its score. Exports follow the filters below."
+      right={
+        <div className="chart-actions">
+          <Pill tone="teal">{num(total)} matching customers</Pill>
+          <DownloadButton
+            label="Customers CSV"
+            icon={<Download size={14} />}
+            onDownload={() => downloadFile(exportPath("customers"), { workspace: null, fallbackName: "customers.csv" })}
+          />
+          <DownloadButton
+            label="Targets CSV"
+            icon={<Download size={14} />}
+            title="Download win-back targets matching the current filters"
+            onDownload={() => downloadFile(exportPath("targets"), { workspace: null, fallbackName: "targets.csv" })}
+          />
+        </div>
+      }
     >
       <div className="explorer-controls">
         <div className="field">
@@ -581,7 +739,7 @@ function CustomerExplorer() {
           <label>Search customer ID or country</label>
           <div className="search-wrap">
             <Search size={14} />
-            <input type="text" placeholder="e.g. 17850 or United Kingdom" value={searchInput} onChange={(e) => setSearchInput(e.target.value)} />
+            <input type="text" placeholder="Customer ID or country…" value={searchInput} onChange={(e) => setSearchInput(e.target.value)} />
             <button type="submit" className="btn btn-sm">Find</button>
           </div>
         </form>
@@ -647,6 +805,7 @@ function CustomerExplorer() {
 }
 
 function CustomerDrawer({ id, onClose }: { id: number; onClose: () => void }) {
+  const effMonths = useOutcomeMonths();
   const { data, loading, error } = useApi<CustomerRow>(`/api/customers/${id}`);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -682,7 +841,7 @@ function CustomerDrawer({ id, onClose }: { id: number; onClose: () => void }) {
                 <MiniBar value={data.churn_prob * 100} color={data.churn_prob >= 0.5 ? "#F43F5E" : "#3B9181"} height={8} />
               </div>
               <div className="drawer-score">
-                <span>Predicted 12-month CLV</span>
+                <span>Predicted {effMonths}-month CLV</span>
                 <strong>{gbp(data.clv_pred)}</strong>
                 <MiniBar value={data.clv_to_monetary ? Math.min(100, data.clv_to_monetary * 50) : 0} color="#4734F6" height={8} />
                 <small>{data.clv_to_monetary ? `${num(data.clv_to_monetary * 100, 0)}% of historic spend` : ""}</small>
@@ -711,7 +870,7 @@ function CustomerDrawer({ id, onClose }: { id: number; onClose: () => void }) {
               <div><dt>Active months</dt><dd>{data.active_months != null ? num(data.active_months) : "—"}</dd></div>
               <div><dt>Orders last 90 days</dt><dd>{num(data.orders_last_90d ?? 0)}</dd></div>
               <div><dt>Spend last 90 days</dt><dd>{gbp(data.spend_last_90d ?? 0)}</dd></div>
-              <div><dt>Market</dt><dd>{data.is_uk ? "UK" : "International"}</dd></div>
+              <div><dt>Risk band</dt><dd>{data.risk_band ?? riskLabel(data.churn_prob)}</dd></div>
             </dl>
             {data.churn_prob >= 0.5 && (data.segment === "Champions" || data.segment === "Loyal Customers") && (
               <InfoNote>

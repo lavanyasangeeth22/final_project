@@ -1,0 +1,431 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import { ApiError, apiDelete, apiGet, apiPatch, apiPost, getApiWorkspace, setApiWorkspace } from "./api";
+import { setActiveCurrency } from "./format";
+import type { JobInfo, ModuleKey, WorkspaceDetail, WorkspaceSummary } from "./types";
+
+const STORAGE_KEY = "rp-active-workspace";
+
+const MODULE_FALLBACK: Record<ModuleKey, string> = {
+  overview: "Overview needs at least one valid sales line after cleaning.",
+  forecast: "Demand Forecast needs enough sales history to train and backtest a weekly model.",
+  segments: "Customer Segments needs a customer ID column and enough identified customers to cluster.",
+  churn_clv: "Churn & CLV needs a customer ID column with enough purchase history to model churn and future spend.",
+  elasticity: "Pricing & Elasticity needs products with repeated observations and some price variation.",
+  targeting: "Campaign Targeting needs both churn/CLV scores and customer segments.",
+  insights: "Model Insights needs at least one completed analysis.",
+  assistant: "Pulse AI needs a completed analysis to ground its answers.",
+};
+
+export function versionKeyOf(d?: WorkspaceDetail | null): string {
+  if (!d) return "";
+  return `${d.active_version ?? ""}|${d.state}|${(d as any).trained_at ?? ""}|${d.needs_rerun ? "1" : "0"}|${d.currency ?? ""}`;
+}
+
+function persistActive(id: string) {
+  try {
+    if (typeof window !== "undefined") window.localStorage.setItem(STORAGE_KEY, id);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+export interface UploadCreatePayload {
+  upload_id: string;
+  name?: string;
+  mapping: Record<string, string | null>;
+  config: Record<string, any>;
+  date_format: string;
+  sheet_name?: string | null;
+}
+
+export interface WorkspaceContextValue {
+  workspaces: WorkspaceSummary[];
+  listLoading: boolean;
+  listError: string | null;
+  activeId: string;
+  activeSummary: WorkspaceSummary | null;
+  detail: WorkspaceDetail | null;
+  detailLoading: boolean;
+  detailError: string | null;
+  notice: string | null;
+  clearNotice: () => void;
+  setNotice: (msg: string | null) => void;
+  moduleAvailable: (key: ModuleKey) => boolean;
+  moduleReason: (key: ModuleKey) => string;
+  moduleWarnings: (key: ModuleKey) => string[];
+  refreshList: () => Promise<WorkspaceSummary[]>;
+  refreshDetail: () => Promise<WorkspaceDetail | null>;
+  selectWorkspace: (id: string) => void;
+  removeWorkspace: (id: string) => Promise<void>;
+  patchWorkspace: (id: string, patch: Record<string, any>) => Promise<WorkspaceDetail>;
+  runWorkspace: (id: string, config?: Record<string, any>) => Promise<{ job_id: string } & Record<string, any>>;
+  createWorkspaceFromUpload: (payload: UploadCreatePayload) => Promise<{ workspace: WorkspaceDetail; job_id: string; job?: JobInfo }>;
+  createSampleWorkspace: (sampleId: string) => Promise<{ workspace: WorkspaceDetail; job_id: string; job?: JobInfo }>;
+  wizardOpen: boolean;
+  wizardSampleId: string | null;
+  openWizard: (opts?: { sampleId?: string | null }) => void;
+  closeWizard: () => void;
+  settingsOpen: boolean;
+  openSettings: () => void;
+  closeSettings: () => void;
+}
+
+const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
+
+export function useWorkspace(): WorkspaceContextValue {
+  const ctx = useContext(WorkspaceContext);
+  if (!ctx) throw new Error("useWorkspace must be used inside <WorkspaceProvider>");
+  return ctx;
+}
+
+export function WorkspaceProvider({ children }: { children: ReactNode }) {
+  const initialId = getApiWorkspace().id || "demo";
+  const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([]);
+  const [listLoading, setListLoading] = useState(true);
+  const [listError, setListError] = useState<string | null>(null);
+  const [activeId, setActiveId] = useState(initialId);
+  const [detail, setDetail] = useState<WorkspaceDetail | null>(null);
+  const [detailLoading, setDetailLoading] = useState(true);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [wizardSampleId, setWizardSampleId] = useState<string | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const activeRef = useRef(activeId);
+  activeRef.current = activeId;
+  const [detailNonce, setDetailNonce] = useState(0);
+
+  const applyDetail = useCallback((d: WorkspaceDetail) => {
+    const ready = d.id === "demo" || (!!d.active_version && (d.state === "ready" || d.state === "ready_with_warnings"));
+    setActiveCurrency(d.config?.currency, d.config?.currency_symbol);
+    setDetail(d);
+    setApiWorkspace(d.id, versionKeyOf(d), ready);
+    setDetailLoading(false);
+    setDetailError(null);
+  }, []);
+
+  const refreshList = useCallback(async (): Promise<WorkspaceSummary[]> => {
+    try {
+      const res = await apiGet<{ items: WorkspaceSummary[] }>("/api/workspaces", undefined, { workspace: null });
+      setWorkspaces(res.items);
+      setListError(null);
+      setListLoading(false);
+      return res.items;
+    } catch (e: any) {
+      setListError(e?.message ?? "Could not load workspaces.");
+      setListLoading(false);
+      return [];
+    }
+  }, []);
+
+  const fallbackToDemo = useCallback(
+    (message: string) => {
+      activeRef.current = "demo";
+      setActiveId("demo");
+      persistActive("demo");
+      setApiWorkspace("demo", "", false);
+      setDetail(null);
+      setDetailLoading(true);
+      setDetailError(null);
+      setNotice(message);
+    },
+    [],
+  );
+
+  const selectWorkspace = useCallback((id: string) => {
+    if (!id || id === activeRef.current) return;
+    activeRef.current = id;
+    setActiveId(id);
+    persistActive(id);
+    setApiWorkspace(id, "", false);
+    setDetail(null);
+    setDetailLoading(true);
+    setDetailError(null);
+    setSettingsOpen(false);
+  }, []);
+
+  const refreshDetail = useCallback(async (): Promise<WorkspaceDetail | null> => {
+    const id = activeRef.current;
+    try {
+      const d = await apiGet<WorkspaceDetail>(`/api/workspaces/${encodeURIComponent(id)}`, undefined, { workspace: null });
+      if (activeRef.current !== id) return null;
+      applyDetail(d);
+      return d;
+    } catch (e: any) {
+      if (activeRef.current !== id) return null;
+      if (e instanceof ApiError && e.status === 404) {
+        fallbackToDemo("That workspace no longer exists — switched back to the demo workspace.");
+        return null;
+      }
+      setDetailError(e?.message ?? "Could not load this workspace.");
+      setDetailLoading(false);
+      return null;
+    }
+  }, [applyDetail, fallbackToDemo]);
+
+  /* Initial list + restore stored workspace */
+  useEffect(() => {
+    let cancelled = false;
+    refreshList().then((items) => {
+      if (cancelled) return;
+      const id = activeRef.current;
+      if (id !== "demo" && !items.some((w) => w.id === id)) {
+        fallbackToDemo("The workspace you last opened is no longer available — switched back to the demo workspace.");
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshList, fallbackToDemo]);
+
+  /* Load metadata whenever the active workspace changes (or after an explicit refresh). */
+  useEffect(() => {
+    let cancelled = false;
+    const ctrl = new AbortController();
+    setDetailLoading(true);
+    setDetailError(null);
+    apiGet<WorkspaceDetail>(`/api/workspaces/${encodeURIComponent(activeId)}`, ctrl.signal, { workspace: null })
+      .then((d) => {
+        if (cancelled) return;
+        applyDetail(d);
+      })
+      .catch((e: any) => {
+        if (cancelled || e?.name === "AbortError") return;
+        if (e instanceof ApiError && e.status === 404) {
+          if (activeId === "demo") {
+            setDetailError("The built-in demo workspace could not be loaded.");
+            setDetailLoading(false);
+          } else {
+            fallbackToDemo("That workspace no longer exists — switched back to the demo workspace.");
+          }
+          return;
+        }
+        setDetailError(e?.message ?? "Could not load this workspace.");
+        setDetailLoading(false);
+      });
+    return () => {
+      cancelled = true;
+      ctrl.abort();
+    };
+  }, [activeId, detailNonce, applyDetail, fallbackToDemo]);
+
+  const activeDetail = detail && detail.id === activeId ? detail : null;
+
+  /* While a job is queued/running, poll job status with backoff-ish cadence and refresh on terminal. */
+  const jobActive = !!activeDetail && (activeDetail.state === "queued" || activeDetail.state === "running");
+  const jobId = activeDetail?.active_job?.id ?? activeDetail?.active_job_id ?? null;
+  useEffect(() => {
+    if (!jobActive || !activeDetail) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const ctrl = new AbortController();
+    const id = activeDetail.id;
+
+    const tick = async () => {
+      if (cancelled) return;
+      try {
+        if (jobId) {
+          const job = await apiGet<JobInfo>(
+            `/api/workspaces/${encodeURIComponent(id)}/jobs/${encodeURIComponent(jobId)}`,
+            ctrl.signal,
+            { workspace: null },
+          );
+          if (cancelled) return;
+          setDetail((prev) => (prev && prev.id === id ? { ...prev, active_job: job, latest_job: job } : prev));
+          if (job.state === "succeeded" || job.state === "failed") {
+            const d = await apiGet<WorkspaceDetail>(`/api/workspaces/${encodeURIComponent(id)}`, ctrl.signal, { workspace: null });
+            if (cancelled) return;
+            if (activeRef.current === id) applyDetail(d);
+            refreshList();
+            return;
+          }
+        } else {
+          const d = await apiGet<WorkspaceDetail>(`/api/workspaces/${encodeURIComponent(id)}`, ctrl.signal, { workspace: null });
+          if (cancelled) return;
+          if (activeRef.current === id) applyDetail(d);
+          if (d.state !== "queued" && d.state !== "running") {
+            refreshList();
+            return;
+          }
+        }
+      } catch (e: any) {
+        if (e?.name === "AbortError" || cancelled) return;
+        if (e instanceof ApiError && e.status === 404) {
+          refreshList();
+          return;
+        }
+      }
+      if (!cancelled) timer = window.setTimeout(tick, 1500);
+    };
+
+    timer = window.setTimeout(tick, 700);
+    return () => {
+      cancelled = true;
+      ctrl.abort();
+      if (timer) window.clearTimeout(timer);
+    };
+  }, [jobActive, jobId, activeDetail?.id, applyDetail, refreshList]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const adoptWorkspace = useCallback(
+    (ws: WorkspaceDetail) => {
+      activeRef.current = ws.id;
+      setActiveId(ws.id);
+      persistActive(ws.id);
+      applyDetail(ws);
+      refreshList();
+    },
+    [applyDetail, refreshList],
+  );
+
+  const removeWorkspace = useCallback(
+    async (id: string) => {
+      const target = workspaces.find((w) => w.id === id);
+      await apiDelete(`/api/workspaces/${encodeURIComponent(id)}`);
+      const remaining = await refreshList();
+      if (activeRef.current === id) {
+        fallbackToDemo(`Deleted “${target?.name ?? "workspace"}”. Switched to the demo workspace.`);
+      } else {
+        setNotice(`Deleted “${target?.name ?? "workspace"}”.`);
+      }
+      if (remaining.length === 0) refreshList();
+    },
+    [workspaces, refreshList, fallbackToDemo],
+  );
+
+  const patchWorkspace = useCallback(
+    async (id: string, patch: Record<string, any>): Promise<WorkspaceDetail> => {
+      const d = await apiPatch<WorkspaceDetail>(`/api/workspaces/${encodeURIComponent(id)}`, patch);
+      if (activeRef.current === id) applyDetail(d);
+      refreshList();
+      return d;
+    },
+    [applyDetail, refreshList],
+  );
+
+  const runWorkspace = useCallback(
+    async (id: string, config?: Record<string, any>) => {
+      const res = await apiPost<{ job_id: string; workspace: WorkspaceDetail; job: JobInfo }>(
+        `/api/workspaces/${encodeURIComponent(id)}/run`,
+        config ? { config } : {},
+        undefined,
+        { workspace: null },
+      );
+      if (activeRef.current === id && res.workspace) applyDetail(res.workspace);
+      refreshList();
+      return res;
+    },
+    [applyDetail, refreshList],
+  );
+
+  const createWorkspaceFromUpload = useCallback(
+    async (payload: UploadCreatePayload) => {
+      const res = await apiPost<{ workspace: WorkspaceDetail; job_id: string; job: JobInfo }>("/api/workspaces", payload, undefined, {
+        workspace: null,
+      });
+      adoptWorkspace(res.workspace);
+      return res;
+    },
+    [adoptWorkspace],
+  );
+
+  const createSampleWorkspace = useCallback(
+    async (sampleId: string) => {
+      const res = await apiPost<{ workspace: WorkspaceDetail; job_id: string; job: JobInfo }>(
+        `/api/workspaces/samples/${encodeURIComponent(sampleId)}`,
+        {},
+        undefined,
+        { workspace: null },
+      );
+      adoptWorkspace(res.workspace);
+      return res;
+    },
+    [adoptWorkspace],
+  );
+
+  const moduleAvailable = useCallback(
+    (key: ModuleKey): boolean => {
+      if (!activeDetail) return false;
+      if (activeDetail.modules_summary && key in activeDetail.modules_summary) {
+        return !!activeDetail.modules_summary[key];
+      }
+      const entry = activeDetail.manifest?.[key] ?? activeDetail.module_availability?.[key];
+      return !!entry?.available;
+    },
+    [activeDetail],
+  );
+
+  const moduleReason = useCallback(
+    (key: ModuleKey): string => {
+      const entry = activeDetail?.manifest?.[key] ?? activeDetail?.module_availability?.[key];
+      return entry?.reason || MODULE_FALLBACK[key];
+    },
+    [activeDetail],
+  );
+
+  const moduleWarnings = useCallback(
+    (key: ModuleKey): string[] => {
+      const entry = activeDetail?.manifest?.[key] ?? activeDetail?.module_availability?.[key];
+      return entry?.warnings ?? [];
+    },
+    [activeDetail],
+  );
+
+  const openWizard = useCallback((opts?: { sampleId?: string | null }) => {
+    setWizardSampleId(opts?.sampleId ?? null);
+    setWizardOpen(true);
+  }, []);
+  const closeWizard = useCallback(() => setWizardOpen(false), []);
+  const openSettings = useCallback(() => setSettingsOpen(true), []);
+  const closeSettings = useCallback(() => setSettingsOpen(false), []);
+
+  const value = useMemo<WorkspaceContextValue>(
+    () => ({
+      workspaces,
+      listLoading,
+      listError,
+      activeId,
+      activeSummary: workspaces.find((w) => w.id === activeId) ?? null,
+      detail: activeDetail,
+      detailLoading,
+      detailError,
+      notice,
+      clearNotice: () => setNotice(null),
+      setNotice,
+      moduleAvailable,
+      moduleReason,
+      moduleWarnings,
+      refreshList,
+      refreshDetail,
+      selectWorkspace,
+      removeWorkspace,
+      patchWorkspace,
+      runWorkspace,
+      createWorkspaceFromUpload,
+      createSampleWorkspace,
+      wizardOpen,
+      wizardSampleId,
+      openWizard,
+      closeWizard,
+      settingsOpen,
+      openSettings,
+      closeSettings,
+    }),
+    [
+      workspaces, listLoading, listError, activeId, activeDetail, detailLoading, detailError, notice,
+      moduleAvailable, moduleReason, moduleWarnings, refreshList, refreshDetail, selectWorkspace,
+      removeWorkspace, patchWorkspace, runWorkspace, createWorkspaceFromUpload, createSampleWorkspace,
+      wizardOpen, wizardSampleId, openWizard, closeWizard, settingsOpen, openSettings, closeSettings,
+    ],
+  );
+
+  return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
+}
+
+/* --------------------------------------------------------------------------
+   Convenience selectors
+   -------------------------------------------------------------------------- */
+export function useModule(key: ModuleKey): { available: boolean; reason: string; warnings: string[] } {
+  const ws = useWorkspace();
+  return { available: ws.moduleAvailable(key), reason: ws.moduleReason(key), warnings: ws.moduleWarnings(key) };
+}

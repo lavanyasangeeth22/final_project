@@ -157,6 +157,11 @@ def run_pricing_simulation(elasticity_artifact: dict[str, Any], discounts: dict[
         "search_range": "price change from -50% (discount) to +25% (increase), 1% steps",
     }
 
+    n_obs = (elasticity_artifact.get("overall") or {}).get("n_obs")
+    if isinstance(n_obs, (int, float)) and n_obs > 0:
+        obs_label = f"{n_obs / 1000:.0f}k" if n_obs >= 1000 else f"{int(n_obs)}"
+    else:
+        obs_label = "the available"
     return {
         "inputs": {"margin_pct": margin_pct, "horizon_weeks": weeks, "discounts": discounts},
         "total": total_out,
@@ -165,7 +170,7 @@ def run_pricing_simulation(elasticity_artifact: dict[str, Any], discounts: dict[
         "optimal": optimal,
         "note": (
             "Simulation uses constant category-level elasticities from a within-item fixed-effects model "
-            "on 178k item-weeks. Profit assumes constant unit cost = 1 - margin. With |elasticity| > 1, "
+            f"on {obs_label} item-weeks. Profit assumes constant unit cost = 1 - margin. With |elasticity| > 1, "
             "discounts grow revenue but usually cut profit at normal margins; the optimizer therefore "
             "searches both price increases (capped at +25%) and discounts (capped at -50%), and ignores "
             "competitive and cross-category effects."

@@ -1,22 +1,46 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { ChangeEvent, ReactNode } from "react";
 import { useLocation } from "react-router-dom";
-import { AlertCircle, ArrowUp, KeyRound, Plus, RefreshCw, X } from "lucide-react";
+import { AlertCircle, ArrowUp, Database, KeyRound, Plus, RefreshCw, ShieldAlert, Upload, X } from "lucide-react";
 import { apiGet, apiPost } from "../api";
+import { useWorkspace } from "../workspace";
+import type { ModuleKey } from "../types";
 
 type Role = "user" | "assistant";
 type ChatMessage = { role: Role; content: string };
 
 type AssistantStatus = {
   configured: boolean;
-  config_file: string;
+  config_file?: string;
   config_path: string;
   reason: string | null;
+  workspace?: {
+    id: string;
+    name: string;
+    state: string;
+    modules?: Record<string, boolean>;
+  };
 };
 
 type ChatResponse = { reply: string };
 
 const STORAGE_KEY = "rp-assistant-chat-v1";
+
+const PAGE_MODULE: Record<string, ModuleKey | ModuleKey[]> = {
+  "/": "overview",
+  "/forecast": "forecast",
+  "/segments": "segments",
+  "/churn-clv": "churn_clv",
+  "/simulator": ["elasticity", "targeting"],
+  "/insights": "insights",
+};
+
+const FALLBACK_SUGGESTIONS = [
+  "Which modules are available in this workspace?",
+  "What data do I need for this module?",
+  "How do I upload or map my own data?",
+  "What are the biggest data-quality issues?",
+];
 
 /* Pulse mark: a single continuous ribbon drawn as a "P", with a cyan-to-indigo sheen. */
 function PulseMark({ className }: { className?: string }) {
@@ -82,9 +106,13 @@ const SUGGESTIONS: Record<string, string[]> = {
   ],
 };
 
-function loadStored(): ChatMessage[] {
+function storageKey(workspaceId: string): string {
+  return `${STORAGE_KEY}:${workspaceId || "demo"}`;
+}
+
+function loadStored(workspaceId: string): ChatMessage[] {
   try {
-    const raw = sessionStorage.getItem(STORAGE_KEY);
+    const raw = sessionStorage.getItem(storageKey(workspaceId));
     if (!raw) return [];
     const arr = JSON.parse(raw);
     if (!Array.isArray(arr)) return [];
@@ -176,8 +204,10 @@ function RichText({ text }: { text: string }) {
 
 export default function Assistant() {
   const loc = useLocation();
+  const ws = useWorkspace();
+  const workspaceId = ws.activeId;
   const [open, setOpen] = useState(false);
-  const [messages, setMessages] = useState<ChatMessage[]>(loadStored);
+  const [messages, setMessages] = useState<ChatMessage[]>(() => loadStored(workspaceId));
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -187,28 +217,57 @@ export default function Assistant() {
   const bodyRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
 
-  const suggestions = useMemo(() => SUGGESTIONS[loc.pathname] ?? SUGGESTIONS["/"], [loc.pathname]);
+  const wsName = ws.detail?.name ?? ws.activeSummary?.name ?? (workspaceId === "demo" ? "UCI Online Retail II" : workspaceId);
+  const wsState = ws.detail?.state ?? ws.activeSummary?.state;
+  const horizon = ws.detail?.config?.forecast_horizon_weeks ?? 8;
+
+  const pageModule = PAGE_MODULE[loc.pathname] ?? "overview";
+  const moduleOn = useMemo(() => {
+    if (!ws.detail) return false;
+    if (Array.isArray(pageModule)) return pageModule.some((k) => ws.moduleAvailable(k));
+    return ws.moduleAvailable(pageModule);
+  }, [ws, pageModule]);
+  const assistantOn = !!ws.detail && ws.moduleAvailable("assistant");
+
+  const suggestions = useMemo(() => {
+    const base = SUGGESTIONS[loc.pathname] ?? SUGGESTIONS["/"];
+    if (!moduleOn) return FALLBACK_SUGGESTIONS;
+    return base.map((s) =>
+      loc.pathname === "/forecast" ? s.replace("next 8 weeks", `next ${horizon} weeks`) : s,
+    );
+  }, [loc.pathname, moduleOn, horizon]);
+
   const configured = !!status?.configured;
+  const workspaceReady = assistantOn;
   const statusText = statusError
     ? "Assistant service unreachable"
     : status
       ? configured
-        ? "Grounded in your data"
+        ? workspaceReady
+          ? "Grounded in this workspace"
+          : "Dataset not ready for AI"
         : "Not configured yet"
       : "Connecting...";
 
+  /* Keep a separate, per-workspace chat thread so answers never leak across datasets. */
+  useEffect(() => {
+    setMessages(loadStored(workspaceId));
+    setError(null);
+    setStatus(null);
+  }, [workspaceId]);
+
   useEffect(() => {
     try {
-      sessionStorage.setItem(STORAGE_KEY, JSON.stringify(messages.slice(-24)));
+      sessionStorage.setItem(storageKey(workspaceId), JSON.stringify(messages.slice(-24)));
     } catch {
       /* storage unavailable */
     }
-  }, [messages]);
+  }, [messages, workspaceId]);
 
   const loadStatus = useCallback(async () => {
     setStatusLoading(true);
     try {
-      const s = await apiGet<AssistantStatus>("/api/assistant/status");
+      const s = await apiGet<AssistantStatus>("/api/assistant/status", undefined, { workspace: workspaceId });
       setStatus(s);
       setStatusError(null);
     } catch (e: any) {
@@ -216,7 +275,7 @@ export default function Assistant() {
     } finally {
       setStatusLoading(false);
     }
-  }, []);
+  }, [workspaceId]);
 
   useEffect(() => {
     if (open) loadStatus();
@@ -255,6 +314,7 @@ export default function Assistant() {
         const res = await apiPost<ChatResponse>("/api/assistant/chat", {
           messages: history.slice(-16),
           page: loc.pathname,
+          workspace: workspaceId,
         });
         setMessages([...history, { role: "assistant", content: res.reply }]);
       } catch (e: any) {
@@ -264,7 +324,7 @@ export default function Assistant() {
         setSending(false);
       }
     },
-    [loc.pathname, loadStatus, sending],
+    [loc.pathname, loadStatus, sending, workspaceId],
   );
 
   const send = (text?: string) => {
@@ -282,7 +342,7 @@ export default function Assistant() {
     setError(null);
     setInput("");
     try {
-      sessionStorage.removeItem(STORAGE_KEY);
+      sessionStorage.removeItem(storageKey(workspaceId));
     } catch {
       /* ignore */
     }
@@ -352,6 +412,17 @@ export default function Assistant() {
           </button>
         </header>
 
+        <div className="ai-scope" title="Pulse AI answers only from this workspace's dataset summary">
+          <Database size={12} aria-hidden="true" />
+          <span className="ai-scope-label">Workspace</span>
+          <strong className="ai-scope-name">{wsName}</strong>
+          {workspaceReady ? (
+            <span className="ai-scope-pill ok">in scope</span>
+          ) : (
+            <span className="ai-scope-pill off">{wsState === "queued" || wsState === "running" ? "analysis running" : "not ready"}</span>
+          )}
+        </div>
+
         {!status && !statusError ? (
           <div className="ai-body">
             <div className="ai-loading" aria-label="Checking assistant setup">
@@ -398,6 +469,41 @@ export default function Assistant() {
               </p>
             </div>
           </div>
+        ) : !workspaceReady ? (
+          <div className="ai-body">
+            <div className="ai-setup">
+              <span className="ai-setup-icon alert" aria-hidden="true">
+                <ShieldAlert size={22} />
+              </span>
+              <h3>Pulse AI isn't available for this workspace yet</h3>
+              <p>{ws.detail ? ws.moduleReason("assistant") : "This workspace is still loading."}</p>
+              <div className="ai-setup-actions">
+                <button
+                  type="button"
+                  className="btn btn-accent"
+                  onClick={() => {
+                    setOpen(false);
+                    ws.openWizard();
+                  }}
+                >
+                  <Upload size={14} /> Add your data
+                </button>
+                {workspaceId !== "demo" && (
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => ws.selectWorkspace("demo")}
+                  >
+                    Switch to demo workspace
+                  </button>
+                )}
+              </div>
+              <p className="ai-setup-foot">
+                Pulse AI answers only from the active workspace. Each workspace has its own assistant scope, so answers never mix
+                datasets.
+              </p>
+            </div>
+          </div>
         ) : (
           <>
             <div className="ai-body" ref={bodyRef}>
@@ -406,10 +512,14 @@ export default function Assistant() {
                   <span className="ai-empty-orb" aria-hidden="true">
                     <PulseMark className="ai-empty-mark" />
                   </span>
-                  <h3>Ask about your retail data</h3>
+                  <h3>Ask about {wsName}</h3>
                   <p>
-                    I can see your KPIs, forecasts, segments, churn risk, CLV and price elasticities. Every answer is
-                    grounded in your trained models.
+                    I can see this workspace's KPIs, forecasts, segments, churn risk, CLV and price elasticities. Every answer is
+                    grounded in its trained models.
+                  </p>
+                  <p className="ai-privacy">
+                    Pulse AI receives an aggregated dataset summary for <strong>{wsName}</strong> — never raw rows or customer
+                    records. Unavailable modules are flagged in answers.
                   </p>
                   <div className="ai-suggest">
                     {suggestions.map((s) => (
@@ -486,7 +596,9 @@ export default function Assistant() {
                 <ArrowUp size={17} strokeWidth={2.4} />
               </button>
             </form>
-            <div className="ai-foot">Grounded in your trained models · verify important decisions</div>
+            <div className="ai-foot">
+              Grounded in {wsName} · dataset summary only, never raw rows · verify important decisions
+            </div>
           </>
         )}
       </section>

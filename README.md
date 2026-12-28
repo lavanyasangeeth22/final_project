@@ -11,8 +11,8 @@ React (Vite + TypeScript + Recharts) dashboard.
 > [Project Handbook](docs/PROJECT_HANDBOOK.md) covers requirements, setup, architecture, configuration,
 > data, models, API, frontend, QA, security and maintenance. The [Status & Roadmap](docs/STATUS.md)
 > tracks what is done and what is next, the [Runbook](docs/RUNBOOK.md) covers operations and
-> troubleshooting, and the [Phase 1 Specification](docs/PHASE_1_SPEC.md) describes the approved
-> bring-your-own-data upgrade (not implemented yet).
+> troubleshooting, and the [Phase 1 Specification](docs/PHASE_1_SPEC.md) documents the
+> bring-your-own-data upgrade (implemented in v1.1 working tree; pending release commit).
 
 ---
 
@@ -81,9 +81,26 @@ Six pages, all backed by real computed artifacts (no placeholder data):
 | **Decision Simulator** | `/simulator` | Two tabs: **Pricing & Promo** (per-category price moves, 1% steps; preset discounts; optimizer; uniform discount sweep; category breakdown) and **Campaign Targeting** (eligible audience, cap by CLV, lift/discount/cost/margin, outcome by segment, sensitivity, targeted vs. blast comparison) |
 | **Model Insights** | `/insights` | Segmentation quality by *k*, segment composition, price elasticity by category, pipeline/quality counts, limitations & responsible-use notes |
 
+**Bring your own data (Phase 1 / v1.1):** the topbar workspace switcher keeps **UCI Online Retail II**
+as the read-only default `demo` workspace and lets you upload your own CSV/XLSX/XLS order export or
+launch one of three synthetic sample datasets (`grocery-growth`, `fashion-dtc`, `kiosk-no-customers`).
+A 4-step wizard handles file upload, column mapping with auto-detection, validation preview, and
+background pipeline execution with live stage progress. Unsupported modules degrade cleanly with
+plain-language explanations, every analytics/simulator/explorer endpoint accepts `?workspace=<id>`,
+results export to CSV or a ReportLab management PDF, and Pulse AI stays scoped strictly to the
+active workspace.
+
+| Workspace switcher | Upload & column mapping |
+| --- | --- |
+| ![Workspace switcher](docs/screenshots/10-workspace-switcher.png) | ![Upload wizard mapping](docs/screenshots/11-upload-wizard-mapping.png) |
+
+| Sample workspace overview | Module unavailable state |
+| --- | --- |
+| ![Sample workspace](docs/screenshots/13-sample-workspace-overview.png) | ![Module unavailable](docs/screenshots/14-module-unavailable.png) |
+
 **Pulse AI assistant** (every page): the navy pulse-mark button in the bottom-right opens a chat panel
-that answers questions grounded in these same trained artifacts. The panel shows a simple readiness
-status only (never the provider or model name). Bring your own model key - see
+that answers questions grounded in the active workspace's trained artifacts. The panel shows a simple
+readiness status only (never the provider or model name). Bring your own model key - see
 [Pulse AI assistant setup](#pulse-ai-assistant-setup).
 
 ### Screenshots
@@ -420,21 +437,39 @@ Project_retailpulse/
 | GET | `/api/elasticity` | Overall + per-category elasticity estimates |
 | POST | `/api/simulate/pricing` | `{discounts: {category: pct}, margin_pct, horizon_weeks}` → per-category + total economics, uniform sweep, optimizer |
 | POST | `/api/simulate/targeting` | `{segments?, risk_bands?, min_churn?, max_customers?, retention_lift_pct?, offer_discount_pct?, contact_cost?, margin_pct?}` → segments, sensitivity, targeted vs. all |
-| GET | `/api/insights` | Aggregated metrics + pipeline quality + limitations text |
+| GET | `/api/insights` | Aggregated metrics + pipeline quality + limitations text (`?workspace=` optional on all analytics endpoints) |
+| GET | `/api/workspaces` | List workspaces including read-only `demo` |
+| POST | `/api/workspaces/uploads` | Stage CSV/XLSX/XLS upload, inspect columns, return sample rows & suggested mapping |
+| POST | `/api/workspaces/uploads/{id}/preview` | Preview normalized rows, quality counts & predicted module availability |
+| POST | `/api/workspaces` | Create workspace from staged upload + mapping/config and enqueue pipeline job |
+| GET / PATCH / DELETE | `/api/workspaces/{id}` | Inspect, update display/analysis settings, or delete an uploaded/sample workspace (`demo` is immutable) |
+| POST | `/api/workspaces/{id}/run` | Queue a pipeline rerun for the workspace |
+| GET | `/api/workspaces/{id}/jobs` | List recent jobs (plus `/jobs/{job_id}` for polling) |
+| GET | `/api/samples` | List synthetic sample datasets (plus `POST /api/workspaces/samples/{sample_id}` to seed & run) |
+| GET | `/api/workspaces/{id}/exports/{filename}` | Download CSV export (`forecast.csv`, `segments.csv`, `customers.csv`, `targets.csv`) |
+| POST | `/api/workspaces/{id}/exports/scenario` | Download pricing or targeting scenario CSV |
+| GET | `/api/workspaces/{id}/report.pdf` | Download ReportLab management summary PDF |
 | GET | `/api/assistant/status` | Pulse AI configuration status (configured, provider, model - never the key) |
-| POST | `/api/assistant/chat` | `{messages: [{role, content}], page?}` → grounded assistant reply via the configured model provider |
+| POST | `/api/assistant/chat` | `{messages: [{role, content}], page?, workspace?}` → grounded assistant reply via the configured model provider |
 | GET | `/docs` | Swagger UI generated from the FastAPI schema |
 
 ---
 
 ## 6. QA and verification
 
-- **API smoke test:** `backend/smoke_test.py` — **24/24 checks pass** (all endpoints, invalid inputs
-  return 400, missing customer 404, pricing discounts reduce profit at 35% margin, optimizer uplift
-  positive, price increases handled, targeting math consistent, unknown categories/segments rejected).
-- **Frontend build:** `tsc -b && vite build` passes with no type errors.
-- **Browser QA:** every page verified in a headless Chromium at 1440×1000, 1280×720, 1024×900,
-  768×1000 and 390×844 — **zero console errors**, no horizontal page overflow, no clipped tables.
+- **Automated backend tests:** `pytest backend/tests -q` (with `backend/requirements-dev.txt`) —
+  **79 passed, 0 failed** covering normalization, config/thresholds, pipeline preparation, synthetic
+  samples, workspace CRUD/isolation, exports, and demo parity.
+- **API smoke test:** `backend/smoke_test.py` — **24/24 checks pass** (all demo endpoints, invalid
+  inputs return 400, missing customer 404, pricing discounts reduce profit at 35% margin, optimizer
+  uplift positive, price increases handled, targeting math consistent, unknown categories/segments rejected).
+- **Frontend build:** `tsc -b && vite build` passes with no type errors (`index-CtxOsy1f.css` 90.26 kB,
+  `index-BQo1xqrj.js` 878.70 kB).
+- **Browser QA:** every page verified in headless Chromium at 1440×1000, 1280×720, 1024×900,
+  768×1000 and 390×844 — **zero console errors**, no horizontal page overflow, no clipped topbar tabs.
+- **Recent QA fix:** hiding `.range-pill` at `≤1560px`, hiding `.live-pill` at `≤1360px`, tightening
+  `.top-tab` padding at `≤1560px`, and shortening the `ready_with_warnings` topbar pill to
+  `Some modules limited` resolved desktop tab clipping after adding the workspace switcher and `Report` button.
 - **Interactions tested:** forecast series switching, simulator presets / optimizer / margin changes
   / targeting chip filters / customer cap / targeted-vs-blast comparison, customer explorer
   search / filter / sort / pagination / drawer open / Escape close, responsive drawer navigation.
@@ -500,5 +535,5 @@ Project_retailpulse/
   pipeline run so the in-memory caches reload.
 - Git repository: `main` tracks `origin` at
   <https://github.com/lavanyasangeeth22/final_project>. Processed data, model artifacts and
-  `frontend/dist` are committed; `data/raw/` and `.env` are git-ignored. See the
-  [documentation index](docs/README.md) for the full handover and contribution guide.
+  `frontend/dist` are committed; `data/raw/`, `data/workspaces/`, `.gstack/` and `.env` are
+  git-ignored. See the [documentation index](docs/README.md) for the full handover and contribution guide.

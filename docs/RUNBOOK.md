@@ -234,7 +234,8 @@ Invoke-RestMethod http://127.0.0.1:8000/api/health | ConvertTo-Json -Depth 4
 | Raw UCI dataset | Not tracked; re-download with `.\pipeline.ps1 -Download` (network) or copy `data/raw/online_retail_II.xlsx` (plus optional zip) from backup |
 | `.env` (AI key) | Not tracked; keep a secure offline copy (password manager) or re-enter the key from the provider. Never email/commit it |
 | Browser chat history | Ephemeral tab `sessionStorage`; nothing to back up |
-| Phase 1 uploaded workspace data (future) | Will live under local workspace storage (not tracked); back up that directory separately and keep it out of Git |
+| Local uploaded/sample workspace data | Lives under `data/workspaces/` (git-ignored, includes `staging/`, `versions/`, `jobs/`); back up that directory separately and keep it out of Git |
+| `.gstack/` local QA artifacts | Git-ignored; safe to delete when not running browser QA |
 
 Restore on a new machine: clone → optionally place `.env` securely → `.\run.ps1` → health + smoke.
 If artifacts are missing or you changed pipeline code, rerun `.\pipeline.ps1` and restart.
@@ -288,5 +289,9 @@ designed for local/demo use. If you host it, treat this as a minimum checklist:
 - **Data/licence:** re-check the UCI source link and dataset terms before redistribution.
 - **Security:** periodically verify `.env` remains ignored and no secrets exist in tracked files
   (`git grep -n "AI_API_KEY=" -- . ':!.env.example'` should show no real key; never print `.env`).
-- **Phase 1:** before starting implementation, read [PHASE_1_SPEC.md](PHASE_1_SPEC.md) and lock its
-  open decisions; Phase 1 adds workspace storage/backup and background jobs to this runbook.
+- **Phase 1 workspaces & jobs:** uploaded/sample workspaces store processed data, artifacts and job
+  logs under `data/workspaces/<id>/`. Staged uploads live under `data/workspaces/staging/` and expire
+  automatically. Restarting the server marks any left-over `running`/`queued` jobs as failed so they
+  can be retried cleanly. Delete a workspace via the UI Settings modal or `DELETE /api/workspaces/{id}`.
+- **Automated backend tests:** install `backend/requirements-dev.txt` (`pytest`, `httpx`) and run
+  `.\.venv\Scripts\python.exe -m pytest backend\tests -q` (79 tests).

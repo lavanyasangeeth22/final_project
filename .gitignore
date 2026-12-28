@@ -14,5 +14,9 @@ backend/uvicorn.*.log
 # Raw dataset download (fetch it again with: .\pipeline.ps1 -Download)
 data/raw/
 
+# Workspace data (uploads, versions, jobs) is local user data
+data/workspaces/
+
 # Note: frontend/dist/ IS committed so the app can be served with just Python.
 # Rebuild it any time with: .\run.ps1 -Build
+.gstack/

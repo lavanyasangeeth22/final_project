@@ -1,0 +1,4 @@
+# Development / test dependencies (not needed to run the app)
+pytest==8.4.2
+httpx==0.29.0
+

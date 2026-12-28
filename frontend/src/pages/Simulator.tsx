@@ -11,6 +11,7 @@ import {
 } from "recharts";
 import {
   Calculator,
+  Download,
   Megaphone,
   RotateCcw,
   SlidersHorizontal,
@@ -21,15 +22,18 @@ import {
   TrendingUp,
   Users,
 } from "lucide-react";
-import { useApi, usePost } from "../api";
+import { downloadFile, useApi, usePost } from "../api";
+import { useModule, useWorkspace } from "../workspace";
 import type { Elasticity, PricingResult, TargetingResult } from "../types";
-import { gbp, gbpCompact, gbpSigned, num, pct, segmentColor, signedPct } from "../format";
+import { axisMoney, gbp, gbpCompact, gbpSigned, num, pct, segmentColor, signedPct } from "../format";
 import {
   ChartCard,
   ChartTooltip,
+  DownloadButton,
   ErrorBlock,
   InfoNote,
   LoadingBlock,
+  ModuleUnavailableCard,
   Pill,
   StatCard,
 } from "../components/ui";
@@ -37,18 +41,53 @@ import {
 type Tab = "pricing" | "targeting";
 
 export default function SimulatorPage() {
-  const [tab, setTab] = useState<Tab>("pricing");
+  const elasticity = useModule("elasticity");
+  const targeting = useModule("targeting");
+  const [tab, setTab] = useState<Tab>(() => (elasticity.available ? "pricing" : "targeting"));
+
+  /* When the workspace changes, move off a tab that is no longer available.
+     Depend only on availability so a user can still open an unavailable tab to
+     read why it is disabled. */
+  useEffect(() => {
+    if (!elasticity.available && targeting.available) setTab("targeting");
+    else if (!targeting.available && elasticity.available) setTab("pricing");
+  }, [elasticity.available, targeting.available]);
+
+  const tabAvailable = tab === "pricing" ? elasticity.available : targeting.available;
+
   return (
     <div className="page">
-      <div className="tabs">
-        <button className={`tab ${tab === "pricing" ? "active" : ""}`} onClick={() => setTab("pricing")}>
+      <div className="tabs" role="tablist" aria-label="Simulator type">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "pricing"}
+          className={`tab ${tab === "pricing" ? "active" : ""} ${elasticity.available ? "" : "tab-off"}`}
+          onClick={() => setTab("pricing")}
+          title={elasticity.available ? undefined : elasticity.reason}
+        >
           <Tags size={16} /> Pricing &amp; Promo Simulator
+          {!elasticity.available && <span className="tab-off-tag">unavailable</span>}
         </button>
-        <button className={`tab ${tab === "targeting" ? "active" : ""}`} onClick={() => setTab("targeting")}>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "targeting"}
+          className={`tab ${tab === "targeting" ? "active" : ""} ${targeting.available ? "" : "tab-off"}`}
+          onClick={() => setTab("targeting")}
+          title={targeting.available ? undefined : targeting.reason}
+        >
           <Target size={16} /> Campaign Targeting Simulator
+          {!targeting.available && <span className="tab-off-tag">unavailable</span>}
         </button>
       </div>
-      {tab === "pricing" ? <PricingTab /> : <TargetingTab />}
+      {!tabAvailable ? (
+        <ModuleUnavailableCard moduleKey={tab === "pricing" ? "elasticity" : "targeting"} />
+      ) : tab === "pricing" ? (
+        <PricingTab />
+      ) : (
+        <TargetingTab />
+      )}
     </div>
   );
 }
@@ -57,10 +96,14 @@ export default function SimulatorPage() {
 /* PRICING                                                                    */
 /* ========================================================================== */
 function PricingTab() {
+  const ws = useWorkspace();
+  const cfg = ws.detail?.config;
+  const defaultMargin = Math.min(95, Math.max(1, Math.round(cfg?.default_margin_pct ?? 35)));
+  const defaultWeeks = Math.min(52, Math.max(1, Math.round(cfg?.default_horizon_weeks ?? 4)));
   const el = useApi<Elasticity>("/api/elasticity");
   const [prices, setPrices] = useState<Record<string, number>>({});
-  const [margin, setMargin] = useState(35);
-  const [weeks, setWeeks] = useState(4);
+  const [margin, setMargin] = useState(defaultMargin);
+  const [weeks, setWeeks] = useState(defaultWeeks);
   const sim = usePost<{ discounts: Record<string, number>; margin_pct: number; horizon_weeks: number }, PricingResult>(
     "/api/simulate/pricing",
   );
@@ -84,7 +127,14 @@ function PricingTab() {
   const res = sim.data;
   const baseWeekly = el.data?.base_weekly_revenue_last4w?.Total ?? 0;
   const cats = useMemo(
-    () => (el.data ? [...el.data.by_category].sort((a, b) => (el.data!.base_weekly_revenue_last4w[b.category] ?? 0) - (el.data!.base_weekly_revenue_last4w[a.category] ?? 0)) : []),
+    () =>
+      el.data
+        ? [...el.data.by_category].sort(
+            (a, b) =>
+              (el.data!.base_weekly_revenue_last4w[b.category] ?? 0) -
+              (el.data!.base_weekly_revenue_last4w[a.category] ?? 0),
+          )
+        : [],
     [el.data],
   );
 
@@ -95,6 +145,12 @@ function PricingTab() {
     setPrices(next);
   };
 
+  const reset = () => {
+    setAll(0);
+    setMargin(defaultMargin);
+    setWeeks(defaultWeeks);
+  };
+
   const applyOptimizer = () => {
     if (!res) return;
     const next: Record<string, number> = {};
@@ -103,6 +159,17 @@ function PricingTab() {
     });
     setPrices(next);
   };
+
+  const exportScenario = () =>
+    downloadFile(`/api/workspaces/${encodeURIComponent(ws.activeId)}/exports/scenario`, {
+      workspace: null,
+      method: "POST",
+      body: {
+        type: "pricing",
+        inputs: { discounts: prices, margin_pct: margin, horizon_weeks: weeks },
+      },
+      fallbackName: "pricing-scenario.csv",
+    });
 
   if (el.loading && !el.data) return <LoadingBlock label="Loading elasticity estimates…" />;
   if (el.error) return <ErrorBlock message={el.error} onRetry={el.reload} />;
@@ -117,7 +184,7 @@ function PricingTab() {
                 <h3 className="card-title">Price policy</h3>
                 <p className="card-sub">Set margin assumptions and price moves per category</p>
               </div>
-              <button className="btn btn-ghost btn-sm" onClick={() => { setAll(0); setMargin(35); setWeeks(4); }}>
+              <button className="btn btn-ghost btn-sm" onClick={reset}>
                 <RotateCcw size={13} /> Reset
               </button>
             </div>
@@ -127,14 +194,14 @@ function PricingTab() {
                   <span>Gross margin on base price</span>
                   <strong>{margin}%</strong>
                 </div>
-                <input type="range" min={10} max={70} step={1} value={margin} onChange={(e) => setMargin(Number(e.target.value))} />
+                <input type="range" min={1} max={95} step={1} value={margin} onChange={(e) => setMargin(Number(e.target.value))} aria-label="Gross margin on base price (%)" />
               </div>
               <div className="control-row">
                 <span className="control-label">
                   <span>Simulation horizon</span>
                   <strong>{weeks} week{weeks > 1 ? "s" : ""}</strong>
                 </span>
-                <input type="range" min={1} max={12} step={1} value={weeks} onChange={(e) => setWeeks(Number(e.target.value))} />
+                <input type="range" min={1} max={52} step={1} value={weeks} onChange={(e) => setWeeks(Number(e.target.value))} aria-label="Simulation horizon in weeks" />
               </div>
               <div className="preset-row">
                 <button className="btn btn-sm" onClick={() => setAll(0)}>No change</button>
@@ -147,7 +214,7 @@ function PricingTab() {
               <p className="fine-print">
                 Base weekly revenue in the last 4 historical weeks: <strong>{gbp(baseWeekly)}</strong>. Margin is applied to the base
                 price, so unit cost = (1 − margin). Drag left for a price increase (max +25%) or right for a discount (max 50%); the
-                optimizer may recommend either.
+                optimizer may recommend either. Default margin and horizon come from this workspace&apos;s settings.
               </p>
             </div>
           </div>
@@ -160,6 +227,7 @@ function PricingTab() {
               </div>
             </div>
             <div className="card-body price-list">
+              {cats.length === 0 && <p className="muted">No categories with price variation were estimated for this dataset.</p>}
               {cats.map((c) => {
                 const v = prices[c.category] ?? 0;
                 const base = el.data!.base_weekly_revenue_last4w[c.category] ?? 0;
@@ -197,6 +265,17 @@ function PricingTab() {
           {!res && !sim.error && <LoadingBlock label="Running simulation…" />}
           {res && (
             <>
+              <div className="result-toolbar">
+                <span className="muted">
+                  Simulated next {weeks} week{weeks > 1 ? "s" : ""} · {margin}% base margin
+                </span>
+                <DownloadButton
+                  label="Export scenario CSV"
+                  icon={<Download size={14} />}
+                  title="Download the current pricing scenario and its per-category results"
+                  onDownload={exportScenario}
+                />
+              </div>
               <div className={`result-grid ${sim.loading ? "dim" : ""}`}>
                 <StatCard
                   label={`Revenue · next ${weeks} week${weeks > 1 ? "s" : ""}`}
@@ -357,6 +436,9 @@ const BANDS = ["Low", "Medium", "High", "Critical"];
 const BAND_COLORS: Record<string, string> = { Low: "#2FB574", Medium: "#3B82F6", High: "#F8AF1C", Critical: "#F43F5E" };
 
 function TargetingTab() {
+  const ws = useWorkspace();
+  const cfg = ws.detail?.config;
+  const defaultMargin = Math.min(95, Math.max(1, Math.round(cfg?.default_margin_pct ?? 35)));
   const filters = useApi<{ segments: string[]; risk_bands: string[]; total: number }>("/api/customers/filters");
   const [segments, setSegments] = useState<string[]>([]);
   const [bands, setBands] = useState<string[]>([]);
@@ -365,7 +447,7 @@ function TargetingTab() {
   const [lift, setLift] = useState(15);
   const [offer, setOffer] = useState(10);
   const [contact, setContact] = useState(0.75);
-  const [margin, setMargin] = useState(35);
+  const [margin, setMargin] = useState(defaultMargin);
   const sim = usePost<any, TargetingResult>("/api/simulate/targeting");
 
   const runSim = sim.run;
@@ -388,6 +470,7 @@ function TargetingTab() {
     setArr(arr.includes(v) ? arr.filter((x) => x !== v) : [...arr, v]);
 
   const res = sim.data;
+  const bandOptions = filters.data?.risk_bands?.length ? filters.data.risk_bands : BANDS;
   const reset = () => {
     setSegments([]);
     setBands([]);
@@ -396,8 +479,33 @@ function TargetingTab() {
     setLift(15);
     setOffer(10);
     setContact(0.75);
-    setMargin(35);
+    setMargin(defaultMargin);
   };
+
+  const exportScenario = () => {
+    const cap = maxCustomers.trim() === "" ? null : Math.max(1, Number(maxCustomers) || 1);
+    return downloadFile(`/api/workspaces/${encodeURIComponent(ws.activeId)}/exports/scenario`, {
+      workspace: null,
+      method: "POST",
+      body: {
+        type: "targeting",
+        inputs: {
+          segments,
+          risk_bands: bands,
+          min_churn: minChurn,
+          max_customers: cap,
+          retention_lift_pct: lift,
+          offer_discount_pct: offer,
+          contact_cost: contact,
+          margin_pct: margin,
+        },
+      },
+      fallbackName: "targeting-scenario.csv",
+    });
+  };
+
+  if (filters.loading && !filters.data) return <LoadingBlock label="Loading customer filters…" />;
+  if (filters.error) return <ErrorBlock message={filters.error} onRetry={filters.reload} />;
 
   return (
     <div className="page">
@@ -431,14 +539,14 @@ function TargetingTab() {
               <div className="control-block">
                 <div className="control-label"><span>Risk bands</span><small>{bands.length === 0 ? "all bands" : `${bands.length} selected`}</small></div>
                 <div className="chip-wrap">
-                  {BANDS.map((b) => (
+                  {bandOptions.map((b) => (
                     <button
                       key={b}
                       className={`chip ${bands.includes(b) ? "on" : ""}`}
-                      style={bands.includes(b) ? { borderColor: BAND_COLORS[b], color: BAND_COLORS[b], background: `${BAND_COLORS[b]}1f` } : undefined}
+                      style={bands.includes(b) ? { borderColor: BAND_COLORS[b] ?? "#64748B", color: BAND_COLORS[b] ?? "#64748B", background: `${BAND_COLORS[b] ?? "#64748B"}1f` } : undefined}
                       onClick={() => toggle(bands, setBands, b)}
                     >
-                      <i className="seg-dot" style={{ background: BAND_COLORS[b] }} /> {b}
+                      <i className="seg-dot" style={{ background: BAND_COLORS[b] ?? "#64748B" }} /> {b}
                     </button>
                   ))}
                 </div>
@@ -446,7 +554,7 @@ function TargetingTab() {
 
               <div className="control-row">
                 <div className="control-label"><span>Minimum churn probability</span><strong>{pct(minChurn * 100, 0)}</strong></div>
-                <input type="range" min={0} max={0.95} step={0.05} value={minChurn} onChange={(e) => setMinChurn(Number(e.target.value))} />
+                <input type="range" min={0} max={0.95} step={0.05} value={minChurn} onChange={(e) => setMinChurn(Number(e.target.value))} aria-label="Minimum churn probability" />
               </div>
               <div className="control-row">
                 <div className="control-label"><span>Max customers to contact</span><small>blank = no cap</small></div>
@@ -461,35 +569,47 @@ function TargetingTab() {
               </div>
               <div className="control-row">
                 <div className="control-label"><span>Retention lift on at-risk CLV</span><strong>{lift}%</strong></div>
-                <input type="range" min={0} max={50} step={1} value={lift} onChange={(e) => setLift(Number(e.target.value))} />
+                <input type="range" min={0} max={50} step={1} value={lift} onChange={(e) => setLift(Number(e.target.value))} aria-label="Retention lift (%)" />
               </div>
               <div className="control-row">
                 <div className="control-label"><span>Offer discount</span><strong>{offer}%</strong></div>
-                <input type="range" min={0} max={40} step={1} value={offer} onChange={(e) => setOffer(Number(e.target.value))} />
+                <input type="range" min={0} max={40} step={1} value={offer} onChange={(e) => setOffer(Number(e.target.value))} aria-label="Offer discount (%)" />
               </div>
               <div className="control-row">
                 <div className="control-label"><span>Contact cost per customer</span><strong>{gbp(contact, 2)}</strong></div>
-                <input type="range" min={0} max={5} step={0.05} value={contact} onChange={(e) => setContact(Number(e.target.value))} />
+                <input type="range" min={0} max={20} step={0.05} value={contact} onChange={(e) => setContact(Number(e.target.value))} aria-label="Contact cost per customer" />
               </div>
               <div className="control-row">
                 <div className="control-label"><span>Gross margin on incremental revenue</span><strong>{margin}%</strong></div>
-                <input type="range" min={10} max={70} step={1} value={margin} onChange={(e) => setMargin(Number(e.target.value))} />
+                <input type="range" min={1} max={95} step={1} value={margin} onChange={(e) => setMargin(Number(e.target.value))} aria-label="Gross margin on incremental revenue (%)" />
               </div>
 
               <InfoNote icon={<Calculator size={15} />}>
                 <strong>Campaign math:</strong> incremental revenue = retention lift × predicted CLV (already probability-weighted by churn).
                 Net profit = incremental revenue × (margin − offer discount) − target customers × contact cost. Fully churned
-                customers (churn prob ≥ 100%) are excluded because there is no remaining value to save.
+                customers (churn prob ≥ 100%) are excluded because there is no remaining value to save. Costs are in this
+                workspace&apos;s currency.
               </InfoNote>
             </div>
           </div>
         </div>
 
         <div className="sim-results">
-          {sim.error && <ErrorBlock message={sim.error} />}
+          {sim.error && <ErrorBlock message={sim.error} onRetry={() => runSim({ segments, risk_bands: bands, min_churn: minChurn, max_customers: maxCustomers.trim() === "" ? null : Math.max(1, Number(maxCustomers) || 1), retention_lift_pct: lift, offer_discount_pct: offer, contact_cost: contact, margin_pct: margin })} />}
           {!res && !sim.error && <LoadingBlock label="Running targeting simulation…" />}
           {res && (
             <>
+              <div className="result-toolbar">
+                <span className="muted">
+                  {num(res.targeted.customers)} targeted of {num(res.eligible_customers)} eligible · {lift}% assumed retention lift
+                </span>
+                <DownloadButton
+                  label="Export scenario CSV"
+                  icon={<Download size={14} />}
+                  title="Download the current targeting scenario, segment breakdown and sensitivity"
+                  onDownload={exportScenario}
+                />
+              </div>
               <div className={`result-grid ${sim.loading ? "dim" : ""}`}>
                 <StatCard
                   label="Customers targeted"
@@ -574,7 +694,7 @@ function TargetingTab() {
                         <LineChart data={res.sensitivity} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
                           <CartesianGrid stroke="rgba(22,18,16,0.07)" vertical={false} />
                           <XAxis dataKey="retention_lift_pct" tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `${v}%`} />
-                          <YAxis tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={(v) => `£${gbpCompact(v).replace("£", "")}`} width={58} />
+                          <YAxis tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} tickFormatter={axisMoney} width={64} />
                           <Tooltip content={<ChartTooltip labelFormatter={(v: number) => `${v}% retention lift`} formatter={(v: number) => gbp(v, 0)} />} />
                           <ReferenceLine y={0} stroke="rgba(148,163,184,0.4)" />
                           <ReferenceLine x={lift} stroke="#F8AF1C" strokeDasharray="4 4" label={{ value: `current ${lift}%`, position: "insideTopRight", fill: "#F8AF1C", fontSize: 11 }} />

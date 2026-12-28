@@ -1,20 +1,27 @@
-"""RetailPulse - Step 4: model training pipeline.
+"""RetailPulse - Step 4: model training pipeline (demo + uploaded workspaces).
 
-Trains and saves:
-  backend/artifacts/forecast.json        weekly revenue forecast (LightGBM, XGBoost, baselines, CI)
-  backend/artifacts/segments.json        K-Means customer segmentation on RFM
-  backend/artifacts/churn_clv.json       churn classifier + CLV regressor metrics & insights
-  backend/artifacts/elasticity.json      price elasticity per category (item fixed-effects)
-  backend/artifacts/customer_scores.parquet  per-customer segment + churn_prob + clv_pred
+Trains and saves, inside the directories it is given:
+  artifacts/forecast.json            weekly revenue forecast (LightGBM, XGBoost, baselines, CI)
+  artifacts/segments.json            K-Means customer segmentation on RFM
+  artifacts/churn_clv.json           churn classifier + CLV regressor metrics & insights
+  artifacts/elasticity.json          price elasticity per category (item fixed-effects)
+  artifacts/customer_scores.parquet  per-customer segment + churn_prob + clv_pred
+  processed/train_meta.json          final module manifest + training summary
 
-Run: .venv\\Scripts\\python.exe backend\\pipeline\\02_train_models.py
+The built-in UCI demo uses the exact v1 hyper-parameters/seeds through ``cfg.is_demo``;
+uploaded workspaces adapt holdout length, horizon, k search and elasticity support.
+
+Run demo CLI: .venv\\Scripts\\python.exe backend\\pipeline\\02_train_models.py
 """
 from __future__ import annotations
 
 import json
+import sys
 import time
+import traceback
 import warnings
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -35,30 +42,40 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from xgboost import XGBClassifier, XGBRegressor
 
+_PIPELINE_DIR = Path(__file__).resolve().parent
+if str(_PIPELINE_DIR) not in sys.path:
+    sys.path.insert(0, str(_PIPELINE_DIR))
+
+from common import (  # noqa: E402
+    DEMO_ARTIFACTS,
+    DEMO_PROCESSED,
+    MIN_ELASTICITY_ITEMS,
+    MIN_ITEM_WEEKS,
+    PipelineConfig,
+    atomic_write_json,
+    module_entry,
+)
+
 warnings.filterwarnings("ignore")
 
 ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "data" / "processed"
-ART = ROOT / "backend" / "artifacts"
-ART.mkdir(parents=True, exist_ok=True)
+OUT = DEMO_PROCESSED          # default demo CLI paths (kept for scripts/docs)
+ART = DEMO_ARTIFACTS
 RNG = 42
+MIN_HOLDOUT_12_WEEKS = 78     # >= this many complete weeks -> 12-week holdout, else 8
+MIN_SEGMENT_K = 2
+MAX_SEGMENT_K = 8
 
 
-def dump(obj, path: Path) -> None:
-    def _conv(o):
-        if isinstance(o, (np.integer,)):
-            return int(o)
-        if isinstance(o, (np.floating,)):
-            return round(float(o), 6)
-        if isinstance(o, (np.bool_,)):
-            return bool(o)
-        if isinstance(o, pd.Timestamp):
-            return o.strftime("%Y-%m-%d")
-        return str(o)
+def _noop(stage: str, pct: int, message: str = "") -> None:
+    return None
 
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(obj, f, indent=2, default=_conv)
-    print(f"  wrote {path.relative_to(ROOT)} ({path.stat().st_size / 1024:.1f} KB)")
+
+def dump(obj: Any, path: Path) -> None:
+    path = Path(path)
+    atomic_write_json(path, obj)
+    rel = path.relative_to(ROOT) if str(path).startswith(str(ROOT)) else path
+    print(f"  wrote {rel} ({path.stat().st_size / 1024:.1f} KB)")
 
 
 def reg_metrics(y_true, y_pred) -> dict:
@@ -75,10 +92,16 @@ def reg_metrics(y_true, y_pred) -> dict:
 # ===========================================================================
 # 1) DEMAND FORECASTING  (direct multi-horizon, pooled across series)
 # ===========================================================================
-def build_forecast() -> None:
+def build_forecast(out_dir: Path, art_dir: Path, cfg: PipelineConfig, progress=None) -> dict:
+    progress = progress or _noop
+    progress("forecast", 20, "Preparing weekly demand series")
     print("\n[1/5] Forecast model ...")
-    weekly = pd.read_parquet(OUT / "weekly_category.parquet")
+    weekly = pd.read_parquet(Path(out_dir) / "weekly_category.parquet")
     weekly["week_start"] = pd.to_datetime(weekly["week_start"])
+    n_weeks = int(weekly["week_start"].nunique()) if len(weekly) else 0
+    if n_weeks < 20:
+        raise ValueError("Not enough complete weeks to fit a forecast model")
+
     cats = sorted(weekly["category"].unique())
     all_weeks = pd.date_range(weekly["week_start"].min(), weekly["week_start"].max(), freq="7D")
     piv = (
@@ -93,6 +116,12 @@ def build_forecast() -> None:
     n_weeks = len(dates)
     cat_code = {s: i for i, s in enumerate(series_names)}
     cat_dtype = pd.CategoricalDtype(categories=list(range(len(series_names))))
+
+    # Holdout: demo keeps its 12-week holdout exactly; uploads use 12 when the
+    # history is long enough (>= 78 complete weeks), otherwise 8.
+    H = 12 if (cfg.is_demo or n_weeks >= MIN_HOLDOUT_12_WEEKS) else 8
+    EVAL_ORIGIN = n_weeks - H - 1          # demo: 102 - 13 = 89
+    FUTURE_H = int(max(1, min(12, cfg.forecast_horizon_weeks)))
 
     def days_to_xmas(d: pd.Timestamp) -> int:
         xmas = pd.Timestamp(year=d.year, month=12, day=25)
@@ -168,19 +197,8 @@ def build_forecast() -> None:
         X["category_code"] = X["category_code"].astype(cat_dtype)
         return X, idx
 
-    EVAL_ORIGIN = n_weeks - 13          # 89 for 102 weeks -> holdout = weeks 90..101 (12 weeks)
-    H = 12
-    FUTURE_H = 8
-
-    # --- evaluation model: never sees weeks 90..101 as targets or origins ---
-    X_tr_eval, _ = make_frame(range(12, EVAL_ORIGIN), range(1, H + 1), EVAL_ORIGIN - 1)
-    idx_tr_eval = [
-        (si, t, h)
-        for si in range(len(series_names))
-        for t in range(12, EVAL_ORIGIN)
-        for h in range(1, H + 1)
-        if t + h <= EVAL_ORIGIN - 1
-    ]
+    # --- evaluation model: never sees the holdout weeks as targets or origins ---
+    X_tr_eval, idx_tr_eval = make_frame(range(12, EVAL_ORIGIN), range(1, H + 1), EVAL_ORIGIN - 1)
     y_tr_eval = np.array([y_mat[si, t + h] for si, t, h in idx_tr_eval], dtype=float)
 
     X_hold, hold_idx = [], []
@@ -192,6 +210,7 @@ def build_forecast() -> None:
     X_hold["category_code"] = X_hold["category_code"].astype(cat_dtype)
     y_hold = np.array([y_mat[si, t] for si, t, _ in hold_idx], dtype=float)
 
+    progress("forecast", 25, "Training holdout models (LightGBM, XGBoost)")
     lgb_eval = LGBMRegressor(
         n_estimators=300, learning_rate=0.03, num_leaves=7, min_child_samples=30,
         subsample=0.8, subsample_freq=1, colsample_bytree=1.0, reg_lambda=5.0,
@@ -227,12 +246,13 @@ def build_forecast() -> None:
     xgb_total_m = reg_metrics(total_actual, pred_xgb[:H])
     best_name = "LightGBM" if lgb_total_m["wmape"] <= xgb_total_m["wmape"] else "XGBoost"
     best_hold_preds = pred_lgb if best_name == "LightGBM" else pred_xgb
-    print("  holdout comparison (Total, 12 weeks):")
+    print(f"  holdout comparison (Total, {H} weeks):")
     for k, v in comparison.items():
         print(f"    {k:36s} WMAPE {v['wmape']:6.2f}%  MAE {v['mae']:10,.0f}  RMSE {v['rmse']:10,.0f}")
     print(f"  best ML model: {best_name}")
 
-    # --- full model for future 8-week forecast ---
+    # --- full model for the future forecast ---
+    progress("forecast", 33, "Refitting models on full history")
     last_idx = n_weeks - 1
     origins_full = list(range(12, last_idx))
     rows, idx_full = [], []
@@ -290,6 +310,7 @@ def build_forecast() -> None:
     future_weeks = [dates[last_idx] + pd.Timedelta(days=7 * h) for h in range(1, FUTURE_H + 1)]
 
     # --- assemble series payload ---
+    progress("forecast", 40, "Assembling forecast series and intervals")
     series_payload: dict[str, dict] = {}
     for si, name in enumerate(series_names):
         h_true = y_mat[si, EVAL_ORIGIN + 1: EVAL_ORIGIN + 1 + H]
@@ -326,7 +347,7 @@ def build_forecast() -> None:
 
     payload = {
         "generated_at": pd.Timestamp.now().strftime("%Y-%m-%d %H:%M:%S"),
-        "target": "Weekly revenue (GBP)",
+        "target": f"Weekly revenue ({cfg.currency})",
         "method": "Direct multi-horizon gradient boosting, pooled across categories + Total",
         "n_weeks_history": n_weeks,
         "holdout": {
@@ -336,13 +357,20 @@ def build_forecast() -> None:
             "weeks": H,
         },
         "future_horizon_weeks": FUTURE_H,
+        "horizon_policy": {
+            "holdout_weeks": H,
+            "short_history": bool(n_weeks < MIN_HOLDOUT_12_WEEKS),
+            "forecast_horizon_weeks": FUTURE_H,
+        },
         "best_model": best_name,
         "comparison": comparison,
         "feature_importance": feature_importance,
         "categories": series_names,
         "series": series_payload,
     }
-    dump(payload, ART / "forecast.json")
+    dump(payload, Path(art_dir) / "forecast.json")
+    progress("forecast", 45, f"Forecast ready: {best_name}, holdout WMAPE {comparison[best_name]['wmape']:.2f}%")
+    return payload
 
 
 # ===========================================================================
@@ -358,9 +386,13 @@ SEGMENT_META = {
 }
 
 
-def build_segments() -> pd.DataFrame:
+def build_segments(out_dir: Path, art_dir: Path, cfg: PipelineConfig, progress=None) -> pd.DataFrame:
+    progress = progress or _noop
+    progress("segments", 46, "Scoring RFM and choosing segment count")
     print("\n[2/5] Customer segmentation ...")
-    cust = pd.read_parquet(OUT / "customer_features.parquet").copy()
+    cust = pd.read_parquet(Path(out_dir) / "customer_features.parquet").copy()
+    if len(cust) < 20:
+        raise ValueError("Not enough customers for segmentation")
 
     # RFM quintile scores (5 = best)
     cust["r_score"] = pd.qcut(cust["recency_days"].rank(method="first"), 5, labels=[5, 4, 3, 2, 1]).astype(int)
@@ -374,8 +406,13 @@ def build_segments() -> pd.DataFrame:
     ])
     Xs = StandardScaler().fit_transform(X)
 
+    # Demo keeps the original 3..7 search (parity); uploads search adaptive 2..8.
+    if cfg.is_demo:
+        k_lo, k_hi = 3, 7
+    else:
+        k_lo, k_hi = MIN_SEGMENT_K, min(MAX_SEGMENT_K, max(MIN_SEGMENT_K, len(cust) - 1))
     sil: dict[int, float] = {}
-    for k in range(3, 8):
+    for k in range(k_lo, k_hi + 1):
         km = KMeans(n_clusters=k, n_init=10, random_state=RNG)
         lab = km.fit_predict(Xs)
         sil[k] = round(float(silhouette_score(Xs, lab, sample_size=min(4000, len(Xs)), random_state=RNG)), 4)
@@ -464,7 +501,7 @@ def build_segments() -> pd.DataFrame:
             "customers": int(len(g)),
             "share_pct": round(len(g) / len(cust) * 100, 2),
             "revenue": round(float(g["monetary"].sum()), 2),
-            "revenue_share_pct": round(float(g["monetary"].sum()) / total_rev * 100, 2),
+            "revenue_share_pct": round(float(g["monetary"].sum()) / total_rev * 100, 2) if total_rev else 0.0,
             "avg_recency_days": round(float(g["recency_days"].mean()), 1),
             "avg_frequency": round(float(g["frequency"].mean()), 2),
             "avg_monetary": round(float(g["monetary"].mean()), 2),
@@ -496,6 +533,7 @@ def build_segments() -> pd.DataFrame:
         "generated_at": pd.Timestamp.now().strftime("%Y-%m-%d %H:%M:%S"),
         "method": "RFM quintile scoring + K-Means (k = largest within 0.05 silhouette of best)",
         "k": best_k,
+        "k_search": {"min": k_lo, "max": k_hi},
         "silhouette": sil[best_k],
         "silhouette_by_k": [{"k": k, "silhouette": v} for k, v in sil.items()],
         "features": ["recency_days", "log1p(frequency)", "log1p(monetary) (standardized)"],
@@ -504,7 +542,7 @@ def build_segments() -> pd.DataFrame:
         "segments": segments,
         "points": points,
     }
-    dump(payload, ART / "segments.json")
+    dump(payload, Path(art_dir) / "segments.json")
 
     keep = [
         "customer_id", "country", "recency_days", "frequency", "monetary", "total_units",
@@ -512,6 +550,7 @@ def build_segments() -> pd.DataFrame:
         "avg_basket_units", "active_months", "is_uk",
         "r_score", "f_score", "m_score", "segment",
     ]
+    progress("segments", 60, f"Segments ready: k={best_k}, silhouette {sil[best_k]:.3f}")
     return cust[keep].copy()
 
 
@@ -557,9 +596,21 @@ def add_ratio_features(df: pd.DataFrame) -> pd.DataFrame:
     return d
 
 
-def build_churn_clv(seg_df: pd.DataFrame) -> pd.DataFrame:
+def build_churn_clv(
+    out_dir: Path, art_dir: Path, cfg: PipelineConfig, seg_df: pd.DataFrame,
+    windows: dict[str, Any] | None = None, progress=None,
+) -> pd.DataFrame:
+    progress = progress or _noop
+    progress("churn_clv", 61, "Training churn and CLV models")
     print("\n[3/5] Churn + CLV models ...")
-    cm = pd.read_parquet(OUT / "customer_modeling.parquet").copy()
+    windows = windows or {}
+    out_dir = Path(out_dir)
+    art_dir = Path(art_dir)
+    eff_months = int(windows.get("eff_outcome_months", 12) or 12)
+    feature_window = windows.get("feature_window") or "Dec 2009 - Nov 2010"
+    label_window = windows.get("label_window") or "Dec 2010 - Nov 2011 (12 months)"
+
+    cm = pd.read_parquet(out_dir / "customer_modeling.parquet").copy()
     cm = add_ratio_features(cm)
     X = cm[FEATS_C].astype(float)
     y_churn = cm["churn"].astype(int).to_numpy()
@@ -633,7 +684,7 @@ def build_churn_clv(seg_df: pd.DataFrame) -> pd.DataFrame:
         })
 
     # ---------------- CLV ----------------
-    # Two-part ratio model: CLV = P(active next 12m) x historic spend x predicted growth ratio
+    # Two-part ratio model: CLV = P(active next window) x historic spend x predicted growth ratio
     # The ratio regressor is trained only on customers who stayed active (churn == 0),
     # learning how much future spend relative to their historic spend each profile generates.
     active_tr = yc_tr == 0
@@ -685,6 +736,7 @@ def build_churn_clv(seg_df: pd.DataFrame) -> pd.DataFrame:
     )
     print(f"  best CLV model: {best_clv}")
 
+    progress("churn_clv", 70, "Refitting best models on all modelling customers")
     # refit best models on ALL modeling data for scoring current customers
     if best_churn == "Logistic Regression (baseline)":
         churn_full = make_pipeline(StandardScaler(), LogisticRegression(max_iter=2000))
@@ -731,7 +783,7 @@ def build_churn_clv(seg_df: pd.DataFrame) -> pd.DataFrame:
     clv_imp = clv_imp / clv_imp.sum() * 100
 
     # ---------------- score current customers ----------------
-    tx = pd.read_parquet(OUT / "transactions.parquet", columns=["customer_id", "invoice", "invoice_date", "revenue"])
+    tx = pd.read_parquet(out_dir / "transactions.parquet", columns=["customer_id", "invoice", "invoice_date", "revenue"])
     tx = tx.dropna(subset=["customer_id"]).copy()
     tx["date"] = tx["invoice_date"].dt.normalize()
     snapshot = tx["date"].max() + pd.Timedelta(days=1)
@@ -766,8 +818,8 @@ def build_churn_clv(seg_df: pd.DataFrame) -> pd.DataFrame:
             "band": b, "customers": int(len(g)),
             "share_pct": round(len(g) / len(seg) * 100, 1),
             "historic_revenue": round(float(g["monetary"].sum()), 2),
-            "avg_churn_prob": round(float(g["churn_prob"].mean()), 4),
-            "avg_clv": round(float(g["clv_pred"].mean()), 2),
+            "avg_churn_prob": round(float(g["churn_prob"].mean()), 4) if len(g) else 0.0,
+            "avg_clv": round(float(g["clv_pred"].mean()), 2) if len(g) else 0.0,
         })
 
     seg_clv = []
@@ -804,8 +856,9 @@ def build_churn_clv(seg_df: pd.DataFrame) -> pd.DataFrame:
         "generated_at": pd.Timestamp.now().strftime("%Y-%m-%d %H:%M:%S"),
         "modeling_setup": {
             "train_customers": int(len(tr_idx)), "test_customers": int(len(te_idx)),
-            "feature_window": "Dec 2009 - Nov 2010",
-            "label_window": "Dec 2010 - Nov 2011 (12 months)",
+            "feature_window": feature_window,
+            "label_window": label_window,
+            "outcome_months": eff_months,
             "churn_rate_test": round(float(yc_te.mean()), 4),
             "features": [READABLE_C[f] for f in FEATS_C],
         },
@@ -821,7 +874,10 @@ def build_churn_clv(seg_df: pd.DataFrame) -> pd.DataFrame:
         },
         "clv": {
             "best_model": best_clv,
-            "method": "Two-part: P(active next 12m) x historic spend x LightGBM growth ratio (trained on retained customers)",
+            "method": (
+                f"Two-part: P(active next {eff_months}m) x historic spend x LightGBM growth ratio "
+                "(trained on retained customers)"
+            ),
             "comparison": clv_cmp,
             "feature_importance": [
                 {"feature": READABLE_C[k], "importance_pct": round(float(v), 2)}
@@ -835,22 +891,43 @@ def build_churn_clv(seg_df: pd.DataFrame) -> pd.DataFrame:
         "top_clv": top_clv,
         "priority_winback_targets": top_risk_targets,
     }
-    dump(payload, ART / "churn_clv.json")
-    seg.to_parquet(ART / "customer_scores.parquet", index=False)
-    print(f"  wrote {(ART / 'customer_scores.parquet').relative_to(ROOT)} "
-          f"({(ART / 'customer_scores.parquet').stat().st_size / 1024:.1f} KB)")
+    dump(payload, art_dir / "churn_clv.json")
+    seg.to_parquet(art_dir / "customer_scores.parquet", index=False)
+    print(f"  wrote {(art_dir / 'customer_scores.parquet')} ({(art_dir / 'customer_scores.parquet').stat().st_size / 1024:.1f} KB)")
+    progress("churn_clv", 80, f"Churn/CLV ready: churn AUC {churn_cmp[best_churn]['roc_auc']:.3f}")
     return seg
 
 
 # ===========================================================================
 # 4) PRICE ELASTICITY
 # ===========================================================================
-def build_elasticity() -> None:
+def build_elasticity(
+    out_dir: Path, art_dir: Path, cfg: PipelineConfig, progress=None
+) -> dict[str, Any]:
+    """Estimate within-item price elasticity.
+
+    Demo keeps the original thresholds/panel exactly. Uploaded workspaces use the
+    Phase 1 support thresholds (>= 8 observed weeks and non-constant price per item,
+    >= 10 items overall, >= 1 category passing the confidence rule); categories that
+    fail are reported in ``excluded_categories`` instead of being given a made-up number.
+    """
+    progress = progress or _noop
+    progress("elasticity", 81, "Building weekly item price panel")
     print("\n[4/5] Price elasticity ...")
-    tx = pd.read_parquet(OUT / "transactions.parquet", columns=["stock_code", "category", "quantity", "revenue", "invoice_date"])
+    out_dir = Path(out_dir)
+    art_dir = Path(art_dir)
+    weekly = pd.read_parquet(out_dir / "weekly_category.parquet")
+    weekly["week_start"] = pd.to_datetime(weekly["week_start"])
+    if weekly.empty:
+        return {"available": False, "reason": "No complete sales weeks are available for a price panel.", "payload": None}
+
+    tx = pd.read_parquet(out_dir / "transactions.parquet", columns=["stock_code", "category", "quantity", "revenue", "invoice_date"])
     tx["date"] = tx["invoice_date"].dt.normalize()
     tx["week_start"] = tx["date"] - pd.to_timedelta(tx["date"].dt.day_of_week, unit="D")
-    tx = tx.loc[(tx["week_start"] >= "2009-12-07") & (tx["week_start"] <= "2011-11-28")]
+    week_lo = weekly["week_start"].min()
+    week_hi = weekly["week_start"].max()
+    tx = tx.loc[(tx["week_start"] >= week_lo) & (tx["week_start"] <= week_hi)]
+
     iw = (
         tx.groupby(["stock_code", "category", "week_start"], as_index=False)
         .agg(units=("quantity", "sum"), revenue=("revenue", "sum"))
@@ -859,13 +936,24 @@ def build_elasticity() -> None:
     iw = iw.loc[(iw["units"] > 0) & (iw["price"] > 0)].copy()
 
     # keep products with enough weeks and real price variation
+    min_item_weeks = 15 if cfg.is_demo else MIN_ITEM_WEEKS
     grp = iw.groupby("stock_code")
     iw["n_weeks"] = grp["week_start"].transform("nunique")
     iw["p_std"] = grp["price"].transform("std")
     iw["p_mean"] = grp["price"].transform("mean")
     iw["p_cv"] = iw["p_std"] / iw["p_mean"]
-    panel = iw.loc[(iw["n_weeks"] >= 15) & (iw["p_cv"] > 0.02)].copy()
+    panel = iw.loc[(iw["n_weeks"] >= min_item_weeks) & (iw["p_cv"] > 0.02)].copy()
     print(f"  panel: {len(panel):,} item-weeks | {panel['stock_code'].nunique()} items with price variation")
+
+    if panel.empty:
+        return {
+            "available": False,
+            "payload": None,
+            "reason": (
+                "Pricing & Elasticity needs products whose price varies over time "
+                f"(at least {MIN_ELASTICITY_ITEMS} products observed for {min_item_weeks}+ weeks)."
+            ),
+        }
 
     panel["ly"] = np.log(panel["units"])
     panel["lx"] = np.log(panel["price"])
@@ -893,12 +981,24 @@ def build_elasticity() -> None:
         }
 
     overall = estimate(panel)
-    overall_elast = float(overall["elasticity"]) if overall["elasticity"] is not None else -1.5
+    overall_ok = overall["elasticity"] is not None and overall["n_items"] >= MIN_ELASTICITY_ITEMS
+    if not overall_ok:
+        return {
+            "available": False,
+            "payload": None,
+            "reason": (
+                "Pricing & Elasticity needs at least "
+                f"{MIN_ELASTICITY_ITEMS} products with price variation across {min_item_weeks}+ weeks "
+                f"(found {overall['n_items']} products)."
+            ),
+        }
+    overall_elast = float(overall["elasticity"])
     overall_used = float(np.clip(overall_elast, -4.0, -0.5))
     print(f"  overall elasticity: {overall_elast:.3f} (se {overall['se']:.3f}, "
           f"t {overall['t_stat']:.1f}, {overall['n_items']} items)")
 
-    by_cat = []
+    by_cat: list[dict[str, Any]] = []
+    excluded: list[dict[str, Any]] = []
     for cat in sorted(iw["category"].unique()):
         sub = panel.loc[panel["category"] == cat]
         est = estimate(sub)
@@ -916,9 +1016,27 @@ def build_elasticity() -> None:
         if raw is not None and conf != "low" and raw < -0.3:
             used = float(np.clip(raw, -4.0, -0.5))
             source = "estimated"
-        else:
+        elif cfg.is_demo:
+            # Demo parity: every category is estimated in the bundled data; the pooled
+            # fallback is kept only as the original safety path.
             used = overall_used
             source = "pooled fallback"
+        else:
+            if raw is None:
+                reason = "Not enough within-product price variation to estimate elasticity."
+            elif raw >= -0.3:
+                reason = "Estimated elasticity is not negative enough to be reliable."
+            else:
+                reason = "Price variation is too thin for a confident estimate."
+            excluded.append({
+                "category": cat,
+                "reason": reason,
+                "confidence": conf,
+                "raw_elasticity": None if raw is None else round(raw, 3),
+                "n_items": int(est["n_items"]),
+                "n_obs": int(est["n_obs"]),
+            })
+            continue
         by_cat.append({
             "category": cat,
             "elasticity": round(used, 3),
@@ -930,9 +1048,18 @@ def build_elasticity() -> None:
             "n_obs": int(est["n_obs"]),
         })
 
+    if not by_cat:
+        return {
+            "available": False,
+            "payload": None,
+            "reason": (
+                "Price elasticities could not be estimated confidently for any category "
+                "(not enough products with repeated price variation)."
+            ),
+            "excluded_categories": excluded,
+        }
+
     # base weekly revenue (last 4 weeks of history) for the simulator
-    weekly = pd.read_parquet(OUT / "weekly_category.parquet")
-    weekly["week_start"] = pd.to_datetime(weekly["week_start"])
     last4 = weekly.loc[weekly["week_start"] >= weekly["week_start"].max() - pd.Timedelta(days=21)]
     base_rev = last4.groupby("category")["revenue"].sum().div(4.0)
     base_rev["Total"] = last4["revenue"].sum() / 4.0
@@ -949,27 +1076,177 @@ def build_elasticity() -> None:
             "n_items": int(overall["n_items"]), "n_obs": int(overall["n_obs"]),
         },
         "by_category": by_cat,
+        "excluded_categories": excluded,
+        "panel_support": {
+            "min_item_weeks": min_item_weeks,
+            "min_price_cv": 0.02,
+            "min_overall_items": MIN_ELASTICITY_ITEMS,
+            "weeks_from": week_lo.strftime("%Y-%m-%d"),
+            "weeks_to": week_hi.strftime("%Y-%m-%d"),
+        },
         "base_weekly_revenue_last4w": base_rev_map,
         "simulator_note": (
             "Simulator assumes constant price elasticity per category: units scale as "
             "(price multiplier)^elasticity. Costs are held at (1 - margin). "
             "Elasticities come from historical within-product price variation and are "
-            "clipped to [-4, -0.5]; low-confidence categories fall back to the pooled estimate."
+            "clipped to [-4, -0.5]; categories without a confident estimate are excluded."
         ),
     }
-    dump(payload, ART / "elasticity.json")
+    dump(payload, art_dir / "elasticity.json")
     print("  category elasticities:")
     for r in by_cat:
         print(f"    {r['category']:24s} used {r['elasticity']:6.2f}  raw {str(r['raw_elasticity']):>7s}  "
               f"conf {r['confidence']:6s}  items {r['n_items']:3d}")
+    for r in excluded:
+        print(f"    {r['category']:24s} excluded ({r['reason']})")
+    progress("elasticity", 92, f"Elasticity ready: {len(by_cat)} categories estimated")
+    return {"available": True, "payload": payload, "excluded_categories": excluded}
+
+
+# ===========================================================================
+# Orchestrator
+# ===========================================================================
+def train_all(
+    processed_dir: Path,
+    artifacts_dir: Path,
+    cfg: PipelineConfig,
+    prepare_meta: dict[str, Any],
+    progress=None,
+) -> dict[str, Any]:
+    """Run every available model builder in ``cfg``'s workspace and finalise the manifest.
+
+    Returns the updated ``module_availability`` manifest.  A model builder that fails
+    (or cannot estimate on this dataset) disables only its own module with a plain
+    reason; other modules still publish.  ``overview`` being valid is assumed.
+    """
+    progress = progress or _noop
+    processed_dir = Path(processed_dir)
+    artifacts_dir = Path(artifacts_dir)
+    artifacts_dir.mkdir(parents=True, exist_ok=True)
+    plan = json.loads(json.dumps(prepare_meta.get("module_availability") or {}))
+    for name in ("overview", "forecast", "segments", "churn_clv", "elasticity", "targeting", "insights", "assistant"):
+        plan.setdefault(name, module_entry(True))
+    windows = prepare_meta.get("windows") or {}
+
+    warnings: dict[str, list[str]] = {}
+    training: dict[str, Any] = {}
+
+    def fail(module: str, reason: str, exc: BaseException | None = None) -> None:
+        plan[module] = module_entry(False, reason)
+        if exc is not None:
+            print(f"  [{module}] disabled: {reason}")
+            traceback.print_exc()
+
+    # ---- forecast -----------------------------------------------------------
+    if plan["forecast"].get("available"):
+        try:
+            fc = build_forecast(processed_dir, artifacts_dir, cfg, progress)
+            training["forecast"] = {
+                "best_model": fc["best_model"],
+                "holdout_weeks": fc["holdout"]["weeks"],
+                "future_horizon_weeks": fc["future_horizon_weeks"],
+                "wmape": fc["comparison"][fc["best_model"]]["wmape"],
+            }
+            warnings["forecast"] = list(plan["forecast"].get("warnings") or [])
+            plan["forecast"] = module_entry(True, warnings=warnings["forecast"], low_confidence=fc["holdout"]["weeks"] < 12)
+        except Exception as exc:  # noqa: BLE001
+            fail("forecast", "Forecast model training failed for this dataset; see the job log for details.", exc)
+
+    # ---- segments -----------------------------------------------------------
+    seg_df = None
+    if plan["segments"].get("available"):
+        try:
+            seg_df = build_segments(processed_dir, artifacts_dir, cfg, progress)
+            training["segments"] = {"k": int(seg_df["segment"].nunique()), "customers": int(len(seg_df))}
+            plan["segments"] = module_entry(True, warnings=list(plan["segments"].get("warnings") or []))
+        except Exception as exc:  # noqa: BLE001
+            fail("segments", "Customer segmentation failed for this dataset; see the job log for details.", exc)
+    elif not plan["segments"].get("available"):
+        print(f"  [segments] unavailable: {plan['segments'].get('reason')}")
+
+    # ---- churn + CLV --------------------------------------------------------
+    if plan["churn_clv"].get("available") and seg_df is None:
+        fail("churn_clv", "Churn & CLV needs customer segments, which could not be built for this dataset.")
+    if plan["churn_clv"].get("available") and seg_df is not None:
+        try:
+            scored = build_churn_clv(processed_dir, artifacts_dir, cfg, seg_df, windows, progress)
+            training["churn_clv"] = {
+                "customers_scored": int(len(scored)),
+                "outcome_months": int(windows.get("eff_outcome_months", 12) or 12),
+            }
+            plan["churn_clv"] = module_entry(True, warnings=list(plan["churn_clv"].get("warnings") or []))
+        except Exception as exc:  # noqa: BLE001
+            fail("churn_clv", "Churn & CLV model training failed for this dataset; see the job log for details.", exc)
+
+    # ---- elasticity ---------------------------------------------------------
+    if plan["elasticity"].get("available"):
+        try:
+            el = build_elasticity(processed_dir, artifacts_dir, cfg, progress)
+            if el.get("available") and el.get("payload"):
+                training["elasticity"] = {
+                    "categories_estimated": len(el["payload"]["by_category"]),
+                    "categories_excluded": len(el.get("excluded_categories") or []),
+                    "overall": el["payload"]["overall"]["elasticity"],
+                }
+                plan["elasticity"] = module_entry(True)
+            else:
+                fail("elasticity", el.get("reason") or "Price elasticity could not be estimated from this dataset.")
+        except Exception as exc:  # noqa: BLE001
+            fail("elasticity", "Price elasticity estimation failed for this dataset; see the job log for details.", exc)
+
+    # ---- targeting ----------------------------------------------------------
+    if not plan["churn_clv"].get("available"):
+        plan["targeting"] = module_entry(False, plan["churn_clv"].get("reason") or "Campaign Targeting needs churn and CLV scores.")
+    else:
+        plan["targeting"] = module_entry(True)
+
+    # ---- always-available explanatory modules --------------------------------
+    plan["overview"] = module_entry(True)
+    plan["insights"] = module_entry(True)
+    plan["assistant"] = module_entry(True)
+
+    final = {
+        "finalized_at": pd.Timestamp.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "module_availability": plan,
+        "training": training,
+        "windows": windows,
+        "config": cfg.to_dict(),
+    }
+    atomic_write_json(processed_dir / "train_meta.json", final)
+    # Keep the step-1 prepare meta's manifest in sync for clients reading either file.
+    prepare_meta["module_availability"] = plan
+    atomic_write_json(processed_dir / "prepare_meta.json", prepare_meta)
+    progress("finalizing", 96, "Finalising module availability and metadata")
+    return plan
+
+
+def _manifest_to_workspace_state(manifest: dict[str, Any]) -> tuple[bool, list[str]]:
+    """Returns (has_warnings, human warning list) for workspace state mapping."""
+    warns: list[str] = []
+    for name, label in (
+        ("forecast", "Demand Forecast"),
+        ("segments", "Customer Segments"),
+        ("churn_clv", "Churn & CLV"),
+        ("elasticity", "Pricing & Elasticity"),
+        ("targeting", "Campaign Targeting"),
+    ):
+        m = manifest.get(name) or {}
+        if not m.get("available"):
+            warns.append(f"{label} unavailable: {m.get('reason') or 'not enough data'}")
+        for w in m.get("warnings") or []:
+            warns.append(f"{label}: {w}")
+    return bool(warns), warns
 
 
 def main() -> None:
     t0 = time.time()
-    build_forecast()
-    seg = build_segments()
-    build_churn_clv(seg)
-    build_elasticity()
+    cfg = PipelineConfig()
+    meta_path = OUT / "prepare_meta.json"
+    if meta_path.exists():
+        prepare_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    else:
+        prepare_meta = {"windows": {}, "module_availability": {}}
+    train_all(OUT, ART, cfg, prepare_meta)
     print(f"\n[5/5] All artifacts in backend/artifacts/ | total time {time.time() - t0:.1f}s")
 
 

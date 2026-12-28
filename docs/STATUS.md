@@ -5,38 +5,40 @@
 
 | | |
 | --- | --- |
-| **Last updated** | 2026-12-26 |
-| **Code baseline** | `main` at `86c6118` (`86c6118bf7ecb5cc0031d0968acfbd9fbe82f79a`), pushed to `origin` |
-| **Pending change described here** | Documentation pack (`docs/README.md`, handbook, status, runbook, Phase 1 spec) + README refresh |
-| **Current release** | RetailPulse v1.0 — single-retailer analytics demo on UCI Online Retail II |
-| **Next approved work** | Phase 1 — bring your own data ([specification](PHASE_1_SPEC.md)); **not implemented yet** |
+| **Last updated** | 2026-12-28 |
+| **Code baseline** | `main` at `2d68b96` (pushed to `origin`) + uncommitted Phase 1 implementation |
+| **Pending change described here** | Phase 1 — bring your own data (implemented, verified, ready to commit/push) |
+| **Current release** | RetailPulse v1.1 (working tree) — UCI demo + local multi-workspace analytics |
+| **Next approved work** | Release commit/push for Phase 1; Phase 2 (accounts, roles, connectors) not started |
 
 ## 1. What is going on now (plain English)
 
-RetailPulse v1.0 is a stable, complete **single-retailer demo**. All six analytics pages, both
-simulators, the customer explorer, the light-glass responsive UI and the optional Pulse AI assistant
-work. The most recent code change (`86c6118`) replaced the generic sparkle/purple assistant icon
-with the navy ribbon-`P` mark and removed provider/model names from the assistant panel UI.
+RetailPulse **Phase 1 — "bring your own data"** is now implemented and verified in the working tree
+while keeping the **UCI Online Retail II** dataset as the read-only default `demo` workspace. Users can
+create local workspaces from CSV/XLSX/XLS uploads or three synthetic sample datasets (`grocery-growth`,
+`fashion-dtc`, `kiosk-no-customers`), map columns with live preview and validation, run the
+parameterised pipeline in isolated background subprocess jobs, browse module-unavailable states
+cleanly when data is insufficient, export CSV datasets and a ReportLab management PDF, and chat with
+Pulse AI grounded strictly in the active workspace.
 
-The product gap is input: every visitor still sees the same public UCI dataset. The agreed next
-engineering phase is **Phase 1 — "bring your own data"**: workspaces, CSV/Excel upload, column
-mapping, isolated pipeline runs, exports and an assistant grounded in the active workspace. That
-phase was approved in conversation; **no Phase 1 code has been written**. Its implementation brief
-is in [PHASE_1_SPEC.md](PHASE_1_SPEC.md). This documentation pack is the current change.
+Verification caught and fixed one responsive UI regression introduced by the wider topbar: at
+1440px the navigation tabs (`Simulator` / `Insights`) clipped behind the date range pill, and the
+long `Models trained · some modules limited` status pill crowded `Insights` down to an icon. Both
+are fixed (`range-pill` hides at `≤1560px`, `live-pill` hides at `≤1360px`, warning pill shortened
+to `Some modules limited` with full hover title), `frontend/dist` is rebuilt, and desktop
+screenshots have been refreshed.
 
-## 2. Verified health snapshot (2026-12-26)
+## 2. Verified health snapshot (2026-12-28)
 
 | Check | Result |
 | --- | --- |
-| Frontend production build (`npm run build`: `tsc -b && vite build`) | **Pass** — `dist/index.html`, `assets/index-CKFQrAGa.css` (58.23 kB), `assets/index-yUVDQJB_.js` (776.11 kB) |
-| API smoke test (`backend/smoke_test.py`) against local server | **24 PASS / 0 FAIL** |
-| `GET /api/health` | `status: "ok"`, all five artifacts `true`, `scored_customers: 5852` |
-| Local AI configuration (`GET /api/assistant/status`) | `configured: true`; key held only in git-ignored `.env` (not printed/committed) |
-| Live assistant chat | Verified end-to-end through the locally configured gateway (grounded revenue/churn/pricing replies) |
-| Assistant UI model hiding | Verified: header reads `Grounded in your data`; panel text contains no provider/model name |
-| Browser QA (headless Chromium) | 1440×1000 and 390×844 verified for the redesigned assistant; earlier full-site QA at 1440×1000, 1280×720, 1024×900, 768×1000, 390×844 with zero console errors |
-| Screenshots (`docs/screenshots/01`–`09`) | Refreshed with the current build and committed at `86c6118` |
-| Git working tree before docs | Clean; local `main` == remote `main` at `86c6118` |
+| Frontend production build (`npm run build`: `tsc -b && vite build`) | **Pass** — `dist/index.html` (0.91 kB), `assets/index-CtxOsy1f.css` (90.26 kB), `assets/index-BQo1xqrj.js` (878.70 kB) |
+| Backend automated suite (`pytest backend/tests -q`) | **79 passed, 0 failed** (18 deprecation warnings from Starlette `TestClient` / pandas 4 `ExcelFile.parse` & `dt.weekday`) |
+| API smoke test (`backend/smoke_test.py`) | **24 PASS / 0 FAIL** against fresh uvicorn on `:8011` (`demo` parity unchanged) |
+| `GET /api/health` | `status: "ok"`, all five demo artifacts `true` |
+| Browser QA (headless Chromium) | `1440×1000`, `1280×720`, `1024×900`, `768×1000`, `390×844` — zero horizontal overflow, zero console errors; topbar tabs fully visible (`tabsScroll === tabsClient` at 1440px for both `demo` and `ready_with_warnings`) |
+| Screenshots (`docs/screenshots/01`–`18`) | All 18 screenshots captured/refreshed with the current build |
+| Git working tree | Uncommitted Phase 1 implementation + docs/screenshots; `data/workspaces/` and `.gstack/` git-ignored |
 
 These are local verification results, not a CI guarantee. No CI pipeline exists yet.
 
@@ -83,22 +85,41 @@ These are local verification results, not a CI guarantee. No CI pipeline exists 
 - [x] FastAPI validation, caching, CORS, SPA static serving; Swagger at `/docs`.
 - [x] 24-check API smoke test, all passing.
 
+### Phase 1 — bring your own data
+
+- [x] Workspace store (`backend/app/workspaces.py`), read-only `demo` wrapper, versioned storage under
+      git-ignored `data/workspaces/`, CRUD + settings API.
+- [x] Upload intake & column mapper (`backend/app/uploads.py`, `backend/pipeline/normalize.py`) for
+      CSV/XLSX/XLS with sheet switching, auto-suggestions, preview validation, and quality report.
+- [x] Parameterised pipeline (`backend/pipeline/01_prepare_data.py`, `02_train_models.py`,
+      `common.py`, `run_workspace.py`) with adaptive windows, categories, currency metadata, and
+      per-module availability manifests.
+- [x] Subprocess background jobs (`backend/app/jobs.py`) with stage progress, atomic publish, and
+      startup recovery for interrupted jobs.
+- [x] Exports (`backend/app/exports.py`): CSV exports (`forecast`, `segments`, `customers`,
+      `targets`, `scenario`) and ReportLab management PDF (`report.pdf`).
+- [x] Three deterministic synthetic sample datasets (`backend/samples/`): `grocery-growth`,
+      `fashion-dtc`, and `kiosk-no-customers`.
+- [x] Workspace-scoped API endpoints (`?workspace=` on analytics/simulator/explorer/health) and
+      workspace-scoped Pulse AI digest, warning banner, and adaptive suggestion chips.
+- [x] Frontend workspace switcher, 4-step upload/mapping/review/run wizard, job progress view,
+      settings/delete modal, module-unavailable cards, currency-aware formatting, and desktop/mobile
+      topbar responsiveness fix.
+- [x] Automated backend test suite (`backend/tests/`, 79 tests) + `backend/requirements-dev.txt`.
+
 ### Documentation and QA
 
-- [x] README model results, limitations and setup (some stale statements fixed with this docs pack).
-- [x] Browser QA plus mock/live assistant checks; QA regression fixes recorded in handbook §11.3.
-- [x] Documentation hub + handbook + status + runbook + Phase 1 spec (this change).
-- [ ] Automated frontend tests, pipeline tests, CI workflow, container image — not started.
-- [x] Fixed README's old "not a git repository", Python 3.12 requirement and first-run build
-      wording in this documentation change.
+- [x] README model results, limitations and setup.
+- [x] Browser QA across desktop + mobile viewports, zero console errors, screenshots `01`–`18`.
+- [x] Documentation hub + handbook + status + runbook + Phase 1 spec updated for shipped Phase 1.
+- [ ] Automated frontend tests, CI workflow, container image — not started.
 
 ## 4. What is in progress / not done
 
 | Item | State |
 | --- | --- |
-| Phase 1 — bring your own data (workspaces, upload, mapping, jobs, exports, adaptive pipeline) | **Approved, specified, not implemented** |
-| Phase 1 decisions listed in [PHASE_1_SPEC.md §11](PHASE_1_SPEC.md#11-decisions-to-lock-before-coding) | Open — proposed defaults given; confirm at kickoff |
-| Automated tests beyond `smoke_test.py` + CI | Not started |
+| Commit & push Phase 1 working tree to `origin main` | Ready for user review / confirmation |
+| Automated frontend tests + CI workflow | Not started |
 | Phase 2 — accounts, roles, sharing, connectors, scheduled refresh | Not started |
 | Phase 3 — benchmarks, integrations, public API, monitoring | Not started |
 | Public hosting / deployment hardening | Not started (no Dockerfile; app is localhost-oriented and unauthenticated) |

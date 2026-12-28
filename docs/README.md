@@ -3,7 +3,7 @@
 This folder is the portable handbook for **RetailPulse** — everything needed to understand,
 run, test, deploy, troubleshoot and extend the project from any machine.
 
-**Last reviewed:** 2026-12-26 · **Code baseline:** `86c6118` (`main`) plus the documentation commit.
+**Last reviewed:** 2026-12-28 · **Code baseline:** `2d68b96` (`main`) + Phase 1 implementation (pending commit).
 
 ## Start here
 
@@ -21,16 +21,18 @@ run, test, deploy, troubleshoot and extend the project from any machine.
   transaction history into an overview, demand forecast, customer segments, churn risk, customer
   lifetime value (CLV), price elasticities, and two what-if simulators (pricing/promotions and
   campaign targeting), with an optional grounded AI assistant.
-- **Who it is for today:** a single-retailer showcase, teaching reference and benchmark preview,
-  built on the public **UCI Online Retail II** dataset (a UK online gift retailer, Dec 2009 – Dec 2011).
-- **What is not built yet:** uploading another retailer's data, accounts, and multi-tenant hosting.
-  That is **Phase 1**, approved and specified here, but **not implemented** as of the code baseline.
-- **Stack:** FastAPI + pandas/NumPy + scikit-learn/LightGBM/XGBoost backend; React 18 + TypeScript +
-  Vite + Recharts frontend; precomputed JSON/Parquet artifacts; optional Python-standard-library AI
-  client configured by a local, git-ignored `.env`.
+- **Who it is for today:** single-retailer showcase (bundled **UCI Online Retail II** demo, Dec 2009 – Dec 2011)
+  plus local **bring-your-own-data** workspaces: upload CSV/Excel order exports, map columns, try
+  synthetic sample datasets, train isolated pipelines, export CSV/PDF reports, and ask Pulse AI
+  grounded in the active workspace.
+- **What is not built yet:** accounts, roles, authentication, shareable links, scheduled connectors,
+  and safe multi-tenant public hosting (**Phase 2/3**).
+- **Stack:** FastAPI + pandas/NumPy + scikit-learn/LightGBM/XGBoost + ReportLab backend; React 18 +
+  TypeScript + Vite + Recharts frontend; workspace-scoped JSON/Parquet artifacts; optional
+  Python-standard-library AI client configured by a local, git-ignored `.env`.
 - **Run it:** `.\run.ps1` (or double-click `run.bat`) → <http://127.0.0.1:8000/>. See the handbook
   for requirements and manual (non-Windows) commands.
-- **Verify it:** `backend/smoke_test.py` (24 API checks) and `npm run build`.
+- **Verify it:** `pytest backend/tests` (79 tests), `backend/smoke_test.py` (24 API checks), and `npm run build`.
 
 ## Document map
 
@@ -64,7 +66,8 @@ run, test, deploy, troubleshoot and extend the project from any machine.
 
 - Paths are relative to the project root unless stated otherwise.
 - Commands are PowerShell (Windows-first project); plain `python`/`npm` equivalents apply elsewhere.
-- **Confirmed** means verified against code or a run. **Proposed / approved** means planned and not
-  yet implemented — most importantly everything in [PHASE_1_SPEC.md](PHASE_1_SPEC.md).
+- **Confirmed** means verified against code or a run. **Proposed / planned** means not yet
+  implemented (Phase 2/3 items). Phase 1 ("bring your own data") is implemented in the working tree;
+  its design contract remains in [PHASE_1_SPEC.md](PHASE_1_SPEC.md).
 - Verification results are stamped in [STATUS.md](STATUS.md) with a date and commit; always re-run
   the commands in the [Runbook](RUNBOOK.md) on the machine you are using.

@@ -7,8 +7,8 @@
 | | |
 | --- | --- |
 | **Product** | RetailPulse — Retail Analytics & Decision Simulator |
-| **Code baseline** | `main` at `86c6118` (pushed to `origin`), plus this documentation pack |
-| **Last reviewed** | 2026-12-26 |
+| **Code baseline** | `main` at `2d68b96` (pushed to `origin`) + uncommitted Phase 1 implementation |
+| **Last reviewed** | 2026-12-28 |
 | **Repository** | <https://github.com/lavanyasangeeth22/final_project> |
 | **Default local URL** | <http://127.0.0.1:8000/> |
 | **API docs (Swagger)** | <http://127.0.0.1:8000/docs> |
@@ -51,10 +51,11 @@ Everything shown in the app is derived from real computed artifacts in `data/pro
 | Demand planner / operations | Stock and staffing signals | Forecast, per-category accuracy, prediction band caveats |
 | Data analyst / student / consultant | Audit, learn, reuse the pipeline | Model Insights, pipeline scripts, reproducibility notes |
 
-**Realistic use today — single-retailer demo:** every visitor sees the same public UCI dataset.
-It is a complete worked product showcase, teaching reference and benchmark preview, not a live
-multi-tenant service. Another retailer's data cannot be loaded yet; that is the approved Phase 1
-upgrade in [PHASE_1_SPEC.md](PHASE_1_SPEC.md).
+**Realistic use today — local demo + bring-your-own-data:** the bundled **UCI Online Retail II**
+dataset stays the read-only default `demo` workspace, and Phase 1 adds local workspaces for your own
+CSV/Excel exports and three synthetic sample datasets (see [PHASE_1_SPEC.md](PHASE_1_SPEC.md)). It
+remains single-user/local without authentication, so do not expose private data publicly until
+Phase 2 adds accounts, auth and TLS.
 
 ### 1.4 What it is not
 
@@ -78,8 +79,8 @@ Live, dated detail lives in [STATUS.md](STATUS.md); this is the summary at the d
 | Pricing/Promo and Campaign Targeting simulators | **Shipped**; smoke-checked |
 | Customer explorer (filter/search/sort/drawer) | **Shipped**; smoke- and browser-checked |
 | Pulse AI assistant (bring-your-own-key, `.env`, multiple providers) | **Shipped**; mock + live verified. UI hides provider/model names and shows a readiness status only. Redesigned navy ribbon-`P` mark. |
-| API smoke test | **24/24 passing** at last verification (`backend/smoke_test.py`) |
-| Bring-your-own-data: uploads, column mapping, workspaces, jobs, exports | **Approved, not implemented** — see [PHASE_1_SPEC.md](PHASE_1_SPEC.md) |
+| API smoke test | **24/24 passing** (`backend/smoke_test.py`) + **79/79** `pytest backend/tests` passing |
+| Bring-your-own-data: uploads, column mapping, workspaces, jobs, exports, samples | **Implemented** in working tree (pending commit/push) — see [PHASE_1_SPEC.md](PHASE_1_SPEC.md) |
 | Accounts, roles, shareable links, connectors, benchmarks, public API | **Not started** — Phase 2/3 |
 | CI/CD, container image, automated frontend tests | **Not present**; manual QA + API smoke test only |
 
@@ -840,7 +841,7 @@ assistant mock/live checks when `assistant.py`, `.env` handling or the assistant
 
 | Phase | Scope | Status |
 | --- | --- | --- |
-| **1 — Bring your own data** | Workspace/dataset switcher, CSV/Excel upload with column mapper, validation, parameterised pipeline and background jobs, per-workspace isolation, adaptive handling (categories, currency, margins, cutoffs), exports (CSV + PDF summary), sample datasets, assistant grounded in active workspace | **Approved; specification written; not implemented** — [PHASE_1_SPEC.md](PHASE_1_SPEC.md) |
+| **1 — Bring your own data** | Workspace/dataset switcher, CSV/Excel upload with column mapper, validation, parameterised pipeline and background jobs, per-workspace isolation, adaptive handling (categories, currency, margins, cutoffs), exports (CSV + PDF summary), 3 synthetic sample datasets, assistant grounded in active workspace | **Implemented** (verified; pending commit/push) — [PHASE_1_SPEC.md](PHASE_1_SPEC.md) |
 | **2 — Accounts & collaboration** | Sign-up/login, workspaces per client/team, roles, shareable read-only links, white-label reports, scheduled connectors (Shopify/WooCommerce/Amazon/Stripe/S3), workspace-level AI credits/keys, streaming replies | Not started |
 | **3 — Network, integrations & scale** | Opt-in anonymised benchmarks with k-anonymity thresholds, marketing/inventory integrations (Mailchimp/Klaviyo/Meta ads, restock tools), public API/webhooks, forecasting model monitoring/drift/retrain schedules, production storage/queue/observability | Not started |
 

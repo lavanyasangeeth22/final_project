@@ -1,14 +1,13 @@
 # Phase 1 Specification — Bring Your Own Data
 
-> **Status: APPROVED DIRECTION — NOT IMPLEMENTED.** No workspace, upload, mapping, job, export or
-> adaptive-pipeline code exists at code baseline `86c6118`. This document is the implementation
-> brief and acceptance contract for the next engineering phase. Proposed defaults marked
-> **Proposed** are open decisions in §11 and should be confirmed at kickoff.
+> **Status: IMPLEMENTED (pending release commit).** Phase 1 is implemented across backend,
+> pipeline, samples, exports, tests, frontend UI and screenshots on top of code baseline `86c6118`
+> (docs baseline `2d68b96`). This document remains the design contract and acceptance checklist.
 
 | | |
 | --- | --- |
-| **Last updated** | 2026-12-26 |
-| **Code baseline** | `main` at `86c6118` |
+| **Last updated** | 2026-12-28 |
+| **Code baseline** | `main` at `2d68b96` (docs) + uncommitted Phase 1 implementation |
 | **Depends on** | [Handbook](PROJECT_HANDBOOK.md) · [Runbook](RUNBOOK.md) · [Status](STATUS.md) |
 | **Primary outcome** | A user can upload their own order export (or load a sample), map columns, run the existing analytics pipeline in an isolated workspace, use every supported dashboard page/simulator/assistant on that data, and export results — while the bundled UCI demo stays unchanged |
 

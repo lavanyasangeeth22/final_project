@@ -1,28 +1,60 @@
 from __future__ import annotations
 
-from functools import lru_cache
+import sys
+import threading
+from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any, Literal
+from urllib.parse import quote
 
-import numpy as np
 import pandas as pd
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
+from . import exports as export_mod
+from . import jobs as job_mod
+from . import uploads as upload_mod
+from . import workspaces as ws
+from .assistant import AssistantError, assistant_status, chat as assistant_chat
+from .uploads import UploadFormatError
 from .simulator import run_pricing_simulation, run_targeting_simulation
 
-from pathlib import Path
-import json
-
-ROOT = Path(__file__).resolve().parents[2]
-ART = ROOT / "backend" / "artifacts"
-PROC = ROOT / "data" / "processed"
+ROOT = ws.ROOT
 DIST = ROOT / "frontend" / "dist"
+if str(ROOT / "backend") not in sys.path:
+    sys.path.insert(0, str(ROOT / "backend"))
+
+try:
+    from samples import get_sample, list_samples, seed_sample
+except Exception:  # pragma: no cover - samples are optional at import time
+    get_sample = list_samples = seed_sample = None  # type: ignore[assignment]
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    try:
+        info = job_mod.startup_recovery()
+        if info.get("failed_jobs") or info.get("staging_removed"):
+            print(f"[startup] recovery: {info}", flush=True)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[startup] recovery error: {type(exc).__name__}: {exc}", flush=True)
+    yield
+
 
 app = FastAPI(
     title="RetailPulse API",
-    description="Retail analytics: demand forecasting, customer segmentation, churn/CLV scoring and pricing/targeting simulation.",
-    version="1.0.0",
+    description=(
+        "Retail analytics: demand forecasting, customer segmentation, churn/CLV scoring, "
+        "pricing elasticity and targeting simulation, plus multi-workspace 'bring your own data' "
+        "pipelines. Every analytics endpoint accepts an optional `workspace` query parameter "
+        "(default `demo`, the read-only built-in workspace). Workspaces are a local data partition, "
+        "not an authorization boundary. Unavailable modules return 409 with `{detail, module, reason, workspace}`; "
+        "a workspace that is still running returns 409 with `{detail, state, reason, workspace}`."
+    ),
+    version="1.1.0",
+    lifespan=lifespan,
 )
 app.add_middleware(
     CORSMiddleware,
@@ -33,36 +65,74 @@ app.add_middleware(
 )
 
 
-@lru_cache(maxsize=None)
-def load_json(path: str) -> dict[str, Any]:
-    return json.loads((ART / path).read_text(encoding="utf-8"))
+# ---------------------------------------------------------------------------
+# Error handling (workspace errors keep FastAPI's `detail` key + structured extras)
+# ---------------------------------------------------------------------------
+@app.exception_handler(ws.WorkspaceError)
+async def _workspace_error_handler(request: Request, exc: ws.WorkspaceError) -> JSONResponse:
+    body: dict[str, Any] = {"detail": exc.message}
+    for k, v in (exc.extra or {}).items():
+        if v is not None:
+            body[k] = v
+    return JSONResponse(status_code=exc.status_code, content=body)
 
 
-@lru_cache(maxsize=None)
-def load_parquet(path: str) -> pd.DataFrame:
-    return pd.read_parquet(PROC / path)
+@app.exception_handler(UploadFormatError)
+async def _upload_error_handler(request: Request, exc: UploadFormatError) -> JSONResponse:
+    return JSONResponse(status_code=int(getattr(exc, "status_code", 400) or 400), content={"detail": exc.message})
 
 
-@lru_cache(maxsize=None)
-def load_scores() -> pd.DataFrame:
-    return pd.read_parquet(ART / "customer_scores.parquet")
+# ---------------------------------------------------------------------------
+# Shared helpers
+# ---------------------------------------------------------------------------
+def _scores(ctx: ws.WorkspaceVersion) -> pd.DataFrame:
+    return ws.ws_parquet(ctx, "customer_scores.parquet", root="artifacts")
 
 
-@lru_cache(maxsize=None)
-def load_eda() -> dict[str, Any]:
-    return json.loads((PROC / "eda_summary.json").read_text(encoding="utf-8"))
+def _avail(ctx: ws.WorkspaceVersion | dict[str, Any], key: str) -> bool:
+    manifest = ctx.manifest if isinstance(ctx, ws.WorkspaceVersion) else (ctx.get("manifest") or {})
+    return bool((manifest.get(key) or {}).get("available", False))
+
+
+def _cfg(ctx: ws.WorkspaceVersion) -> dict[str, Any]:
+    return (ctx.meta or {}).get("config") or {}
 
 
 # ---------------------------------------------------------------------------
 # Health
 # ---------------------------------------------------------------------------
+_HEALTH_FILES = ["forecast.json", "segments.json", "churn_clv.json", "elasticity.json", "customer_scores.parquet"]
+
+
 @app.get("/api/health")
-def health() -> dict[str, Any]:
-    required = ["forecast.json", "segments.json", "churn_clv.json", "elasticity.json", "customer_scores.parquet"]
+def health(workspace: str = Query(default=ws.DEMO_ID, description="Workspace id (default demo)")) -> dict[str, Any]:
+    if workspace == ws.DEMO_ID:
+        ctx = ws.resolve_version(ws.DEMO_ID)
+        arts = {name: (ctx.artifacts / name).exists() for name in _HEALTH_FILES}
+        rows = {"scored_customers": int(len(_scores(ctx))) if arts["customer_scores.parquet"] else 0}
+        # Keep the original demo response shape; workspace fields are additive.
+        return {
+            "status": "ok", "artifacts": arts, "rows": rows,
+            "workspace": ws.DEMO_ID, "state": "ready", "active_version": "demo", "modules": ws.modules_summary(ctx.manifest),
+        }
+    meta = ws.load_workspace(workspace)
+    state = meta.get("state") or "draft"
+    active = meta.get("active_version")
+    arts = {name: False for name in _HEALTH_FILES}
+    rows = {"scored_customers": 0}
+    if active and state in ("ready", "ready_with_warnings", "queued", "running"):
+        try:
+            ctx = ws.resolve_version(workspace)
+            arts = {name: (ctx.artifacts / name).exists() for name in _HEALTH_FILES}
+            if arts["customer_scores.parquet"]:
+                rows = {"scored_customers": int(len(_scores(ctx)))}
+        except ws.WorkspaceError:
+            pass
     return {
-        "status": "ok",
-        "artifacts": {name: (ART / name).exists() for name in required},
-        "rows": {"scored_customers": int(len(load_scores()))},
+        "status": "ok" if state in ("ready", "ready_with_warnings") else state,
+        "artifacts": arts, "rows": rows, "workspace": workspace, "state": state,
+        "active_version": active, "modules": ws.modules_summary(meta.get("manifest")),
+        "reason": meta.get("last_error"),
     }
 
 
@@ -70,8 +140,9 @@ def health() -> dict[str, Any]:
 # Overview
 # ---------------------------------------------------------------------------
 @app.get("/api/overview")
-def overview() -> dict[str, Any]:
-    eda = load_eda()
+def overview(workspace: str = Query(default=ws.DEMO_ID)) -> dict[str, Any]:
+    ctx = ws.require_module(workspace, "overview")
+    eda = ws.ws_processed_json(ctx, "eda_summary.json")
     return {
         "generated_at": eda.get("generated_at"),
         "kpis": eda["kpis"],
@@ -83,18 +154,29 @@ def overview() -> dict[str, Any]:
         "revenue_by_weekday": eda["revenue_by_weekday"],
         "revenue_by_hour": eda["revenue_by_hour"],
         "quality": eda["quality"],
+        "workspace": ctx.workspace_id,
+        "version": ctx.version,
     }
 
 
 # ---------------------------------------------------------------------------
 # Forecast
 # ---------------------------------------------------------------------------
+def _scoped(payload: dict[str, Any], ctx: ws.WorkspaceVersion) -> dict[str, Any]:
+    """Echo the workspace id + artifact version on raw artifact payloads (additive fields)."""
+    return {**payload, "workspace": ctx.workspace_id, "version": ctx.version}
+
+
 @app.get("/api/forecast")
-def forecast(series: str | None = Query(default=None, description="Series name, e.g. 'Total' or a category")) -> dict[str, Any]:
-    fc = load_json("forecast.json")
+def forecast(
+    series: str | None = Query(default=None, description="Series name, e.g. 'Total' or a category"),
+    workspace: str = Query(default=ws.DEMO_ID),
+) -> dict[str, Any]:
+    ctx = ws.require_module(workspace, "forecast")
+    fc = ws.ws_json(ctx, "forecast.json")
     if series is not None:
         key = _resolve_series(fc["categories"], series)
-        return {
+        return _scoped({
             "generated_at": fc["generated_at"],
             "target": fc["target"],
             "method": fc["method"],
@@ -107,8 +189,8 @@ def forecast(series: str | None = Query(default=None, description="Series name, 
             "categories": fc["categories"],
             "series_name": key,
             "series": {key: fc["series"][key]},
-        }
-    return fc
+        }, ctx)
+    return _scoped(fc, ctx)
 
 
 def _resolve_series(categories: list[str], name: str) -> str:
@@ -122,29 +204,24 @@ def _resolve_series(categories: list[str], name: str) -> str:
 # Segments
 # ---------------------------------------------------------------------------
 @app.get("/api/segments")
-def segments() -> dict[str, Any]:
-    return load_json("segments.json")
+def segments(workspace: str = Query(default=ws.DEMO_ID)) -> dict[str, Any]:
+    ctx = ws.require_module(workspace, "segments")
+    return _scoped(ws.ws_json(ctx, "segments.json"), ctx)
 
 
 # ---------------------------------------------------------------------------
 # Churn & CLV
 # ---------------------------------------------------------------------------
 @app.get("/api/churn-clv")
-def churn_clv() -> dict[str, Any]:
-    return load_json("churn_clv.json")
+def churn_clv(workspace: str = Query(default=ws.DEMO_ID)) -> dict[str, Any]:
+    ctx = ws.require_module(workspace, "churn_clv")
+    return _scoped(ws.ws_json(ctx, "churn_clv.json"), ctx)
 
 
 # ---------------------------------------------------------------------------
 # Customer explorer
 # ---------------------------------------------------------------------------
-SORT_COLS = {
-    "churn_prob": "churn_prob",
-    "clv_pred": "clv_pred",
-    "monetary": "monetary",
-    "recency_days": "recency_days",
-    "frequency": "frequency",
-    "avg_order_value": "avg_order_value",
-}
+SORT_COLS = export_mod.SORT_COLS
 CUSTOMER_FIELDS = [
     "customer_id", "country", "segment", "risk_band", "recency_days", "frequency", "monetary",
     "total_units", "avg_order_value", "n_products", "tenure_days", "active_months", "is_uk",
@@ -159,20 +236,35 @@ def _customer_record(row: pd.Series) -> dict[str, Any]:
         if k not in row:
             continue
         v = row[k]
-        if isinstance(v, (np.integer,)):
+        if isinstance(v, (int,)) and not isinstance(v, bool):
             out[k] = int(v)
-        elif isinstance(v, (np.floating, float)):
-            out[k] = round(float(v), 4)
-        elif isinstance(v, (np.bool_, bool)):
-            out[k] = bool(v)
-        else:
-            out[k] = v
+            continue
+        try:
+            import numpy as np
+            if isinstance(v, (np.integer,)):
+                out[k] = int(v)
+                continue
+            if isinstance(v, (np.floating, float)):
+                out[k] = round(float(v), 4)
+                continue
+            if isinstance(v, (np.bool_, bool)):
+                out[k] = bool(v)
+                continue
+        except Exception:  # noqa: BLE001
+            pass
+        if hasattr(v, "item"):
+            try:
+                v = v.item()
+            except Exception:  # noqa: BLE001
+                pass
+        out[k] = v
     return out
 
 
 @app.get("/api/customers/filters")
-def customer_filters() -> dict[str, Any]:
-    s = load_scores()
+def customer_filters(workspace: str = Query(default=ws.DEMO_ID)) -> dict[str, Any]:
+    ctx = ws.require_module(workspace, "churn_clv")
+    s = _scores(ctx)
     countries = (
         s["country"].value_counts().rename_axis("country").reset_index(name="customers").to_dict(orient="records")
     )
@@ -181,6 +273,8 @@ def customer_filters() -> dict[str, Any]:
         "risk_bands": ["Low", "Medium", "High", "Critical"],
         "countries": countries,
         "total": int(len(s)),
+        "workspace": ctx.workspace_id,
+        "version": ctx.version,
     }
 
 
@@ -197,44 +291,38 @@ def customers(
     order: Literal["asc", "desc"] = "desc",
     limit: int = Query(default=25, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
+    workspace: str = Query(default=ws.DEMO_ID),
 ) -> dict[str, Any]:
     if sort not in SORT_COLS:
         raise HTTPException(status_code=400, detail=f"sort must be one of {list(SORT_COLS)}")
-    s = load_scores()
-    if segment:
-        s = s.loc[s["segment"] == segment]
-    if risk_band:
-        s = s.loc[s["risk_band"] == risk_band]
-    if country:
-        s = s.loc[s["country"] == country]
-    if min_churn is not None:
-        s = s.loc[s["churn_prob"] >= min_churn]
-    if max_churn is not None:
-        s = s.loc[s["churn_prob"] <= max_churn]
-    if min_clv is not None:
-        s = s.loc[s["clv_pred"] >= min_clv]
-    if search:
-        q = search.strip().lstrip("#")
-        mask = s["customer_id"].astype(str).str.contains(q, case=False, na=False) | s["country"].str.contains(q, case=False, na=False)
-        s = s.loc[mask]
+    ctx = ws.require_module(workspace, "churn_clv")
+    s = _scores(ctx)
+    s = export_mod.filter_customers(
+        s, segment=segment, risk_band=risk_band, country=country, min_churn=min_churn,
+        max_churn=max_churn, min_clv=min_clv, search=search, sort=sort, order=order,
+    )
     total = int(len(s))
-    s = s.sort_values(SORT_COLS[sort], ascending=(order == "asc")).iloc[offset: offset + limit]
+    s = s.iloc[offset: offset + limit]
     return {
         "total": total,
         "limit": limit,
         "offset": offset,
         "items": [_customer_record(row) for _, row in s.iterrows()],
+        "workspace": ctx.workspace_id,
+        "version": ctx.version,
     }
 
 
 @app.get("/api/customers/{customer_id}")
-def customer_detail(customer_id: int) -> dict[str, Any]:
-    s = load_scores()
+def customer_detail(customer_id: int, workspace: str = Query(default=ws.DEMO_ID)) -> dict[str, Any]:
+    ctx = ws.require_module(workspace, "churn_clv")
+    s = _scores(ctx)
     hit = s.loc[s["customer_id"] == customer_id]
     if hit.empty:
         raise HTTPException(status_code=404, detail=f"Customer {customer_id} not found")
     rec = _customer_record(hit.iloc[0])
-    seg_meta = next((x for x in load_json("segments.json")["segments"] if x["name"] == rec["segment"]), None)
+    seg = ws.ws_json_optional(ctx, "segments.json")
+    seg_meta = next((x for x in (seg or {}).get("segments", []) if x["name"] == rec["segment"]), None)
     rec["segment_meta"] = seg_meta
     return rec
 
@@ -243,8 +331,9 @@ def customer_detail(customer_id: int) -> dict[str, Any]:
 # Price elasticity (raw artifact)
 # ---------------------------------------------------------------------------
 @app.get("/api/elasticity")
-def elasticity() -> dict[str, Any]:
-    return load_json("elasticity.json")
+def elasticity(workspace: str = Query(default=ws.DEMO_ID)) -> dict[str, Any]:
+    ctx = ws.require_module(workspace, "elasticity")
+    return _scoped(ws.ws_json(ctx, "elasticity.json"), ctx)
 
 
 # ---------------------------------------------------------------------------
@@ -255,18 +344,30 @@ class PricingRequest(BaseModel):
         default_factory=dict,
         description="Price move per category: 0-50 = discount %, negative (-25..0) = price increase %. Categories not listed default to 0.",
     )
-    margin_pct: float = Field(default=35.0, ge=1.0, le=95.0, description="Gross margin on base price (%).")
-    horizon_weeks: float = Field(default=4.0, ge=1.0, le=52.0, description="Number of weeks to simulate.")
+    margin_pct: float | None = Field(default=None, ge=1.0, le=95.0, description="Gross margin on base price (%). Defaults to the workspace's default margin (35 for demo).")
+    horizon_weeks: float | None = Field(default=None, ge=1.0, le=52.0, description="Number of weeks to simulate. Defaults to the workspace's default simulator horizon (4 for demo).")
 
 
-@app.post("/api/simulate/pricing")
-def simulate_pricing(req: PricingRequest) -> dict[str, Any]:
-    el = load_json("elasticity.json")
+def _pricing_for(ctx: ws.WorkspaceVersion, req: PricingRequest) -> dict[str, Any]:
+    el = ws.ws_json(ctx, "elasticity.json")
     cats = {r["category"] for r in el["by_category"]}
     unknown = set(req.discounts) - cats
     if unknown:
         raise HTTPException(status_code=400, detail=f"Unknown categories: {sorted(unknown)}")
-    return run_pricing_simulation(el, req.discounts, req.margin_pct, req.horizon_weeks)
+    cfg = _cfg(ctx)
+    margin = req.margin_pct if req.margin_pct is not None else float(cfg.get("default_margin_pct", 35.0))
+    weeks = req.horizon_weeks if req.horizon_weeks is not None else float(cfg.get("default_horizon_weeks", 4.0))
+    out = run_pricing_simulation(el, req.discounts, margin, weeks)
+    out["workspace"] = ctx.workspace_id
+    out["currency"] = cfg.get("currency", "GBP")
+    out["currency_symbol"] = cfg.get("currency_symbol", "£")
+    return out
+
+
+@app.post("/api/simulate/pricing")
+def simulate_pricing(req: PricingRequest, workspace: str = Query(default=ws.DEMO_ID)) -> dict[str, Any]:
+    ctx = ws.require_module(workspace, "elasticity")
+    return _pricing_for(ctx, req)
 
 
 # ---------------------------------------------------------------------------
@@ -279,14 +380,14 @@ class TargetingRequest(BaseModel):
     max_customers: int | None = Field(default=None, ge=1, le=20000, description="Cap targeted customers (ranked by CLV).")
     retention_lift_pct: float = Field(default=15.0, ge=0.0, le=100.0, description="Share of at-risk CLV recovered by the campaign among targeted customers (%).")
     offer_discount_pct: float = Field(default=10.0, ge=0.0, le=80.0)
-    contact_cost: float = Field(default=0.75, ge=0.0, le=100.0, description="Cost to contact one customer (GBP).")
-    margin_pct: float = Field(default=35.0, ge=1.0, le=95.0)
+    contact_cost: float = Field(default=0.75, ge=0.0, le=100.0, description="Cost to contact one customer, in the workspace currency.")
+    margin_pct: float | None = Field(default=None, ge=1.0, le=95.0, description="Gross margin (%). Defaults to the workspace's default margin.")
 
 
-@app.post("/api/simulate/targeting")
-def simulate_targeting(req: TargetingRequest) -> dict[str, Any]:
-    seg_meta = {x["name"]: x for x in load_json("segments.json")["segments"]}
-    scores = load_scores()
+def _targeting_for(ctx: ws.WorkspaceVersion, req: TargetingRequest) -> dict[str, Any]:
+    seg = ws.ws_json_optional(ctx, "segments.json") or {}
+    seg_meta = {x["name"]: x for x in seg.get("segments", [])}
+    scores = _scores(ctx)
     all_segments = sorted(scores["segment"].unique().tolist())
     bad_seg = set(req.segments) - set(all_segments)
     if bad_seg:
@@ -294,23 +395,60 @@ def simulate_targeting(req: TargetingRequest) -> dict[str, Any]:
     bad_band = set(req.risk_bands) - {"Low", "Medium", "High", "Critical"}
     if bad_band:
         raise HTTPException(status_code=400, detail=f"Unknown risk bands: {sorted(bad_band)}")
-    return run_targeting_simulation(scores, seg_meta, req.model_dump())
+    cfg = _cfg(ctx)
+    payload = req.model_dump()
+    if payload.get("margin_pct") is None:
+        payload["margin_pct"] = float(cfg.get("default_margin_pct", 35.0))
+    out = run_targeting_simulation(scores, seg_meta, payload)
+    out["workspace"] = ctx.workspace_id
+    out["currency"] = cfg.get("currency", "GBP")
+    out["currency_symbol"] = cfg.get("currency_symbol", "£")
+    return out
+
+
+@app.post("/api/simulate/targeting")
+def simulate_targeting(req: TargetingRequest, workspace: str = Query(default=ws.DEMO_ID)) -> dict[str, Any]:
+    ctx = ws.require_module(workspace, "churn_clv")
+    if not _avail(ctx, "segments"):
+        raise ws.ModuleUnavailable(
+            (ctx.manifest.get("segments") or {}).get("reason") or "Campaign Targeting needs customer segments.",
+            module="segments", reason=(ctx.manifest.get("segments") or {}).get("reason"), workspace=ctx.workspace_id,
+        )
+    return _targeting_for(ctx, req)
 
 
 # ---------------------------------------------------------------------------
-# Model insights (aggregated)
+# Model insights (aggregated, module-aware)
 # ---------------------------------------------------------------------------
 @app.get("/api/insights")
-def insights() -> dict[str, Any]:
-    fc = load_json("forecast.json")
-    seg = load_json("segments.json")
-    cc = load_json("churn_clv.json")
-    el = load_json("elasticity.json")
-    eda = load_eda()
-    total_series = fc["series"]["Total"]
-    return {
-        "generated_at": fc["generated_at"],
-        "forecast": {
+def insights(workspace: str = Query(default=ws.DEMO_ID)) -> dict[str, Any]:
+    ctx = ws.require_module(workspace, "overview")
+    eda = ws.ws_processed_json_optional(ctx, "eda_summary.json") or {}
+    fc = ws.ws_json_optional(ctx, "forecast.json") if _avail(ctx, "forecast") else None
+    seg = ws.ws_json_optional(ctx, "segments.json") if _avail(ctx, "segments") else None
+    cc = ws.ws_json_optional(ctx, "churn_clv.json") if _avail(ctx, "churn_clv") else None
+    el = ws.ws_json_optional(ctx, "elasticity.json") if _avail(ctx, "elasticity") else None
+
+    out: dict[str, Any] = {
+        "generated_at": (fc or seg or cc or el or eda).get("generated_at"),
+        "workspace": ctx.workspace_id,
+        "version": ctx.version,
+        "data": {"kpis": eda.get("kpis"), "quality": eda.get("quality")},
+        "forecast": None,
+        "segmentation": None,
+        "churn": None,
+        "clv": None,
+        "elasticity": None,
+        "unavailable": {
+            key: {"module": key, "label": ws.MODULE_LABELS[key], "reason": (ctx.manifest.get(key) or {}).get("reason") or "Not available for this dataset.",
+                  "warnings": (ctx.manifest.get(key) or {}).get("warnings") or []}
+            for key in ws.CONDITIONAL_MODULES if not _avail(ctx, key)
+        },
+        "warnings": ws.manifest_warnings(ctx.manifest),
+    }
+    if fc:
+        total_series = fc["series"]["Total"]
+        out["forecast"] = {
             "best_model": fc["best_model"],
             "method": fc["method"],
             "target": fc["target"],
@@ -322,8 +460,9 @@ def insights() -> dict[str, Any]:
             "total_metrics": total_series["metrics"],
             "per_series_metrics": {k: v["metrics"] for k, v in fc["series"].items()},
             "categories": fc["categories"],
-        },
-        "segmentation": {
+        }
+    if seg:
+        out["segmentation"] = {
             "method": seg["method"],
             "k": seg["k"],
             "silhouette": seg["silhouette"],
@@ -335,16 +474,17 @@ def insights() -> dict[str, Any]:
                 {k: v for k, v in s.items() if k in ("name", "customers", "share_pct", "revenue", "revenue_share_pct", "avg_monetary", "avg_frequency", "avg_recency_days", "color")}
                 for s in seg["segments"]
             ],
-        },
-        "churn": {
+        }
+    if cc:
+        out["churn"] = {
             "best_model": cc["churn"]["best_model"],
             "comparison": cc["churn"]["comparison"],
             "feature_importance": cc["churn"]["feature_importance"],
             "risk_bands": cc["churn"]["risk_bands"],
             "calibration": cc["churn"]["calibration"],
             "modeling_setup": cc["modeling_setup"],
-        },
-        "clv": {
+        }
+        out["clv"] = {
             "best_model": cc["clv"]["best_model"],
             "method": cc["clv"].get("method"),
             "comparison": cc["clv"]["comparison"],
@@ -352,26 +492,372 @@ def insights() -> dict[str, Any]:
             "segment_clv": cc["clv"]["segment_clv"],
             "total_predicted_clv": cc["clv"]["total_predicted_clv"],
             "avg_predicted_clv": cc["clv"]["avg_predicted_clv"],
-        },
-        "elasticity": {
+        }
+    if el:
+        out["elasticity"] = {
             "method": el["method"],
             "overall": el["overall"],
             "by_category": el["by_category"],
+            "excluded_categories": el.get("excluded_categories") or [],
             "simulator_note": el["simulator_note"],
-        },
-        "data": {
-            "kpis": eda["kpis"],
-            "quality": eda["quality"],
-        },
-    }
+        }
+    return out
 
 
 # ---------------------------------------------------------------------------
-# Pulse AI assistant (grounded chat over the trained artifacts)
+# Workspace lifecycle API
 # ---------------------------------------------------------------------------
-from .assistant import AssistantError, assistant_status, chat as assistant_chat  # noqa: E402
+_START_LOCK = threading.Lock()
 
 
+def _detail(ws_id: str) -> dict[str, Any]:
+    meta = ws.load_workspace(ws_id)
+    out = ws.workspace_detail(meta)
+    jobs = job_mod.list_jobs(ws_id, limit=10)
+    active = job_mod.active_job(ws_id)
+    out["latest_job"] = jobs[0] if jobs else None
+    out["active_job"] = job_mod.public_job(active) if active else None
+    if ws_id == ws.DEMO_ID:
+        out["jobs"] = []
+    else:
+        out["jobs"] = jobs
+    return out
+
+
+def _start_job_locked(ws_id: str) -> dict[str, Any]:
+    """Caller must hold ``_START_LOCK``. Validates, creates the queued job and enqueues it."""
+    meta = ws.load_workspace(ws_id)
+    if ws_id == ws.DEMO_ID:
+        raise ws.WorkspaceReadonly("The built-in demo workspace is read-only.")
+    if job_mod.active_job(ws_id) is not None:
+        raise ws.WorkspaceConflict(
+            "An analysis is already running for this workspace. Wait for it to finish before starting another.",
+            workspace=ws_id,
+        )
+    source = ws.workspace_dir(ws_id) / "source" / "normalized.parquet"
+    if not source.is_file():
+        raise upload_mod.WorkspaceValidationError(
+            "This workspace has no stored order lines. Upload the file again to run the analysis.",
+            errors={"workspace": "This workspace has no stored order lines."},
+        )
+    version = ws.next_version_name(ws_id)
+    job = job_mod.create_job(ws_id, version)
+    meta["active_job_id"] = job["id"]
+    meta["last_job_id"] = job["id"]
+    meta["last_job_version"] = version
+    meta["state"] = "queued"
+    meta["last_error"] = None
+    ws.save_workspace(meta)
+    ws.invalidate_cache(ws_id)
+    job_mod.enqueue_job(ws_id, job["id"])
+    return job
+
+
+class UploadPreviewRequest(BaseModel):
+    mapping: dict[str, str | None] = Field(default_factory=dict)
+    config: dict[str, Any] = Field(default_factory=dict)
+    date_format: str = "auto"
+    sheet_name: str | None = None
+
+
+class WorkspaceCreateRequest(BaseModel):
+    upload_id: str
+    name: str | None = Field(default=None, max_length=120)
+    mapping: dict[str, str | None] = Field(default_factory=dict)
+    config: dict[str, Any] = Field(default_factory=dict)
+    date_format: str = "auto"
+    sheet_name: str | None = None
+
+
+class WorkspacePatchRequest(BaseModel):
+    name: str | None = Field(default=None, max_length=120)
+    config: dict[str, Any] | None = None
+    currency: str | None = None
+    default_margin_pct: float | None = None
+    forecast_horizon_weeks: int | None = None
+    outcome_months: int | None = None
+    default_horizon_weeks: float | None = None
+    remove_exact_duplicates: bool | None = None
+    return_prefix: str | None = None
+    category_mode: str | None = None
+
+
+class RunWorkspaceRequest(BaseModel):
+    config: dict[str, Any] | None = None
+
+
+@app.get("/api/workspaces")
+def list_workspaces() -> dict[str, Any]:
+    return {"items": ws.list_workspaces()}
+
+
+@app.post("/api/workspaces/uploads")
+async def upload_dataset(
+    file: UploadFile = File(..., description="CSV, XLSX or XLS order export (max 100 MB, 2,000,000 rows, 80 columns)"),
+    workspace_name: str | None = Form(default=None),
+) -> dict[str, Any]:
+    return await upload_mod.save_upload(file, workspace_name)
+
+
+@app.get("/api/workspaces/uploads/{upload_id}")
+def get_upload(upload_id: str, sheet_name: str | None = Query(default=None)) -> dict[str, Any]:
+    return upload_mod.get_upload(upload_id, sheet_name)
+
+
+@app.post("/api/workspaces/uploads/{upload_id}/preview")
+def preview_upload(upload_id: str, req: UploadPreviewRequest) -> dict[str, Any]:
+    return upload_mod.preview_upload(upload_id, req.mapping, req.config, req.date_format, req.sheet_name)
+
+
+@app.post("/api/workspaces", status_code=201)
+def create_workspace(req: WorkspaceCreateRequest) -> dict[str, Any]:
+    meta, job = upload_mod.create_workspace_from_upload(
+        upload_id=req.upload_id, name=req.name, mapping=req.mapping, config_raw=req.config,
+        date_format=req.date_format, sheet_name=req.sheet_name,
+    )
+    return {"workspace": _detail(meta["id"]), "job_id": job["id"], "job": job_mod.public_job(job)}
+
+
+@app.get("/api/samples")
+def samples_index() -> dict[str, Any]:
+    if list_samples is None:
+        return {"items": []}
+    return {"items": list_samples()}
+
+
+@app.get("/api/samples/{sample_id}")
+def sample_detail(sample_id: str) -> dict[str, Any]:
+    if get_sample is None or sample_id not in {s["id"] for s in list_samples()}:
+        raise ws.WorkspaceNotFound(f"Sample '{sample_id}' was not found.")
+    return get_sample(sample_id)
+
+
+@app.post("/api/workspaces/samples/{sample_id}", status_code=201)
+def create_sample_workspace(sample_id: str) -> dict[str, Any]:
+    if seed_sample is None or sample_id not in {s["id"] for s in list_samples()}:
+        raise ws.WorkspaceNotFound(f"Sample '{sample_id}' was not found.")
+    meta, job = seed_sample(sample_id, enqueue=True)
+    return {"workspace": _detail(meta["id"]), "job_id": job["id"], "job": job_mod.public_job(job)}
+
+
+@app.get("/api/workspaces/{workspace_id}")
+def get_workspace(workspace_id: str) -> dict[str, Any]:
+    return _detail(workspace_id)
+
+
+@app.patch("/api/workspaces/{workspace_id}")
+def patch_workspace(workspace_id: str, req: WorkspacePatchRequest) -> dict[str, Any]:
+    if workspace_id == ws.DEMO_ID:
+        raise ws.WorkspaceReadonly("The built-in demo workspace is read-only.")
+    with _START_LOCK:
+        meta = ws.load_workspace(workspace_id)
+        if job_mod.active_job(workspace_id) is not None:
+            raise ws.WorkspaceConflict(
+                "An analysis is running for this workspace. Wait for it to finish before changing settings.",
+                workspace=workspace_id,
+            )
+        updates: dict[str, Any] = {}
+        if req.config:
+            updates.update(req.config)
+        for k in (
+            "currency", "default_margin_pct", "forecast_horizon_weeks", "outcome_months",
+            "default_horizon_weeks", "remove_exact_duplicates", "return_prefix", "category_mode",
+        ):
+            v = getattr(req, k)
+            if v is not None:
+                updates[k] = v
+        if updates:
+            meta["config"] = ws.normalize_config(updates, base=meta.get("config") or dict(ws.DEFAULT_CONFIG))
+        if req.name is not None:
+            if not str(req.name).strip():
+                raise upload_mod.WorkspaceValidationError(
+                    "Workspace name cannot be blank.", errors={"name": "Workspace name cannot be blank."},
+                )
+            meta["name"] = upload_mod.clean_workspace_name(req.name)
+        ws.save_workspace(meta)
+        ws.invalidate_cache(workspace_id)
+    return _detail(workspace_id)
+
+
+@app.delete("/api/workspaces/{workspace_id}", status_code=204)
+def delete_workspace(workspace_id: str) -> Response:
+    if workspace_id == ws.DEMO_ID:
+        raise ws.WorkspaceReadonly("The built-in demo workspace cannot be deleted.")
+    with _START_LOCK:
+        ws.load_workspace(workspace_id)  # 404 if unknown
+        if job_mod.active_job(workspace_id) is not None:
+            raise ws.WorkspaceConflict(
+                "The analysis is still running for this workspace. Wait for it to finish before deleting it.",
+                workspace=workspace_id,
+            )
+        ws.delete_workspace_files(workspace_id)
+    return Response(status_code=204)
+
+
+@app.post("/api/workspaces/{workspace_id}/run")
+def run_workspace(workspace_id: str, req: RunWorkspaceRequest | None = Body(default=None)) -> dict[str, Any]:
+    if workspace_id == ws.DEMO_ID:
+        raise ws.WorkspaceReadonly("The built-in demo workspace is read-only.")
+    with _START_LOCK:
+        meta = ws.load_workspace(workspace_id)
+        if job_mod.active_job(workspace_id) is not None:
+            raise ws.WorkspaceConflict(
+                "An analysis is already running for this workspace. Wait for it to finish before starting another.",
+                workspace=workspace_id,
+            )
+        if req is not None and req.config:
+            meta["config"] = ws.normalize_config(req.config, base=meta.get("config") or dict(ws.DEFAULT_CONFIG))
+            ws.save_workspace(meta)
+        job = _start_job_locked(workspace_id)
+    return {"job_id": job["id"], "job": job_mod.public_job(job), "workspace": _detail(workspace_id)}
+
+
+@app.get("/api/workspaces/{workspace_id}/jobs")
+def workspace_jobs(workspace_id: str, limit: int = Query(default=10, ge=1, le=50)) -> dict[str, Any]:
+    return {"items": job_mod.list_jobs(workspace_id, limit=limit)}
+
+
+@app.get("/api/workspaces/{workspace_id}/jobs/{job_id}")
+def workspace_job_detail(workspace_id: str, job_id: str) -> dict[str, Any]:
+    ws.load_workspace(workspace_id)  # 404 if unknown
+    return job_mod.public_job(job_mod.read_job(workspace_id, job_id))
+
+
+# ---------------------------------------------------------------------------
+# Exports
+# ---------------------------------------------------------------------------
+def _csv_response(text: str, filename: str) -> Response:
+    return Response(
+        content=text.encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
+
+
+class ScenarioExportRequest(BaseModel):
+    type: Literal["pricing", "targeting"] = "pricing"
+    inputs: dict[str, Any] = Field(default_factory=dict)
+
+
+def _scenario_csv(ctx: ws.WorkspaceVersion, kind: str, inputs: dict[str, Any]) -> str:
+    name = str((ctx.meta or {}).get("name") or ctx.workspace_id)
+    cfg = _cfg(ctx)
+    currency = cfg.get("currency", "GBP")
+    if kind == "pricing":
+        try:
+            req = PricingRequest.model_validate(inputs or {})
+        except Exception as exc:  # noqa: BLE001
+            raise export_mod.ExportError(f"Invalid pricing scenario inputs: {exc}", errors={"inputs": str(exc)}) from None
+        res = _pricing_for(ctx, req)
+        return export_mod.pricing_scenario_csv(name, res, currency)
+    if kind == "targeting":
+        try:
+            req = TargetingRequest.model_validate(inputs or {})
+        except Exception as exc:  # noqa: BLE001
+            raise export_mod.ExportError(f"Invalid targeting scenario inputs: {exc}", errors={"inputs": str(exc)}) from None
+        res = _targeting_for(ctx, req)
+        return export_mod.targeting_scenario_csv(name, res, currency)
+    raise export_mod.ExportError("Scenario type must be 'pricing' or 'targeting'.")
+
+
+@app.post("/api/workspaces/{workspace_id}/exports/scenario")
+def export_scenario_post(workspace_id: str, req: ScenarioExportRequest) -> Response:
+    ctx = ws.require_module(workspace_id, "elasticity" if req.type == "pricing" else "churn_clv")
+    if req.type == "targeting" and not _avail(ctx, "segments"):
+        raise ws.ModuleUnavailable(
+            (ctx.manifest.get("segments") or {}).get("reason") or "Campaign Targeting needs customer segments.",
+            module="segments", reason=(ctx.manifest.get("segments") or {}).get("reason"), workspace=ctx.workspace_id,
+        )
+    text = _scenario_csv(ctx, req.type, req.inputs)
+    slug = export_mod.slugify(str((ctx.meta or {}).get("name") or workspace_id))
+    return _csv_response(text, f"{slug}-{req.type}-scenario.csv")
+
+
+@app.get("/api/workspaces/{workspace_id}/exports/{filename}")
+def export_workspace(
+    workspace_id: str,
+    filename: str,
+    series: str | None = Query(default=None, description="Forecast export: limit to one series"),
+    segment: str | None = None,
+    risk_band: str | None = None,
+    country: str | None = None,
+    min_churn: float | None = Query(default=None, ge=0, le=1),
+    max_churn: float | None = Query(default=None, ge=0, le=1),
+    min_clv: float | None = Query(default=None, ge=0),
+    search: str | None = None,
+    sort: str = Query(default="churn_prob"),
+    order: Literal["asc", "desc"] = "desc",
+    type: Literal["pricing", "targeting"] = Query(default="pricing", description="Scenario export: pricing or targeting"),
+    inputs: str | None = Query(default=None, description="Scenario export: JSON-encoded request body"),
+) -> Response:
+    kind = filename.lower()
+    if kind.endswith(".csv"):
+        kind = kind[:-4]
+    monkey = None  # noqa: F841 - placeholder to keep the branch below explicit
+    if kind not in ("forecast", "segments", "customers", "targets", "scenario"):
+        raise HTTPException(status_code=404, detail=f"Unknown export '{filename}'. Use forecast.csv, segments.csv, customers.csv, targets.csv or scenario.csv.")
+    slug = export_mod.slugify(str((ws.load_workspace(workspace_id)).get("name") or workspace_id))
+    if kind == "forecast":
+        ctx = ws.require_module(workspace_id, "forecast")
+        try:
+            text = export_mod.forecast_csv(ws.ws_json(ctx, "forecast.json"), series)
+        except ws.WorkspaceNotFound as exc:
+            raise HTTPException(status_code=404, detail=exc.message) from None
+        return _csv_response(text, f"{slug}-forecast.csv")
+    if kind == "segments":
+        ctx = ws.require_module(workspace_id, "segments")
+        seg = ws.ws_json(ctx, "segments.json")
+        scores = ws.ws_parquet_optional(ctx, "customer_scores.parquet", root="artifacts")
+        if scores is None:
+            scores = pd.DataFrame()
+        return _csv_response(export_mod.segments_csv(seg, scores), f"{slug}-segments.csv")
+    if kind in ("customers", "targets"):
+        ctx = ws.require_module(workspace_id, "churn_clv")
+        scores = _scores(ctx)
+        try:
+            text = export_mod.customers_csv(
+                scores, only_targets=(kind == "targets"), segment=segment, risk_band=risk_band, country=country,
+                min_churn=min_churn, max_churn=max_churn, min_clv=min_clv, search=search, sort=sort, order=order,
+            )
+        except export_mod.ExportError as exc:
+            raise HTTPException(status_code=400, detail=exc.message) from None
+        return _csv_response(text, f"{slug}-{kind}.csv")
+    # scenario (GET): defaults or JSON-encoded inputs in the `inputs` query parameter
+    import json as _json
+    parsed: dict[str, Any] = {}
+    if inputs:
+        try:
+            parsed = _json.loads(inputs)
+            if not isinstance(parsed, dict):
+                raise ValueError("inputs must be a JSON object")
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=400, detail=f"Query parameter 'inputs' must be a JSON object: {exc}") from None
+    ctx = ws.require_module(workspace_id, "elasticity" if type == "pricing" else "churn_clv")
+    if type == "targeting" and not _avail(ctx, "segments"):
+        raise ws.ModuleUnavailable(
+            (ctx.manifest.get("segments") or {}).get("reason") or "Campaign Targeting needs customer segments.",
+            module="segments", reason=(ctx.manifest.get("segments") or {}).get("reason"), workspace=ctx.workspace_id,
+        )
+    text = _scenario_csv(ctx, type, parsed)
+    return _csv_response(text, f"{slug}-{type}-scenario.csv")
+
+
+@app.get("/api/workspaces/{workspace_id}/report.pdf")
+def workspace_report(workspace_id: str, download: bool = Query(default=True)) -> Response:
+    ctx = ws.resolve_version(workspace_id)
+    meta = ctx.meta
+    payload, media, ext = export_mod.report_bytes(ctx, meta)
+    slug = export_mod.slugify(str(meta.get("name") or workspace_id))
+    disp = "attachment" if download else "inline"
+    return Response(
+        content=payload, media_type=media,
+        headers={"Content-Disposition": f'{disp}; filename="retailpulse-{slug}-summary.{ext}"', "X-Report-Format": ext},
+    )
+
+
+# ---------------------------------------------------------------------------
+# Pulse AI assistant (grounded chat over the active workspace's artifacts)
+# ---------------------------------------------------------------------------
 class AssistantMessage(BaseModel):
     role: Literal["user", "assistant"]
     content: str = Field(max_length=8000)
@@ -380,17 +866,27 @@ class AssistantMessage(BaseModel):
 class AssistantChatRequest(BaseModel):
     messages: list[AssistantMessage] = Field(min_length=1, max_length=40)
     page: str | None = Field(default=None, max_length=200)
+    workspace: str = Field(default="demo", max_length=64)
 
 
 @app.get("/api/assistant/status")
-def assistant_status_endpoint() -> dict[str, Any]:
-    return assistant_status()
+def assistant_status_endpoint(
+    workspace: str | None = Query(default=None, description="Optional workspace id for module-aware messaging"),
+) -> dict[str, Any]:
+    out = assistant_status()
+    if workspace is not None:
+        meta = ws.load_workspace(workspace)
+        out["workspace"] = {
+            "id": meta["id"], "name": meta.get("name"), "state": meta.get("state"),
+            "modules": ws.modules_summary(meta.get("manifest")),
+        }
+    return out
 
 
 @app.post("/api/assistant/chat")
 def assistant_chat_endpoint(req: AssistantChatRequest) -> dict[str, Any]:
     try:
-        return assistant_chat([m.model_dump() for m in req.messages], req.page)
+        return assistant_chat([m.model_dump() for m in req.messages], req.page, workspace=req.workspace)
     except AssistantError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from None
 
@@ -399,7 +895,6 @@ def assistant_chat_endpoint(req: AssistantChatRequest) -> dict[str, Any]:
 # Serve built frontend (production) when available
 # ---------------------------------------------------------------------------
 if DIST.exists():
-    from fastapi.responses import FileResponse
     from fastapi.staticfiles import StaticFiles
 
     assets_dir = DIST / "assets"
@@ -408,7 +903,7 @@ if DIST.exists():
 
     @app.get("/{full_path:path}", include_in_schema=False)
     def spa(full_path: str):
-        if full_path.startswith("api/"):
+        if full_path.startswith("api/") or full_path == "api":
             raise HTTPException(status_code=404, detail="Not found")
         candidate = DIST / full_path
         if full_path and candidate.is_file():

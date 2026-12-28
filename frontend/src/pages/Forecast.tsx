@@ -10,11 +10,12 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { CheckCircle2, Clock3, GaugeCircle, LineChart, Target } from "lucide-react";
-import { useApi } from "../api";
+import { CheckCircle2, Clock3, Download, GaugeCircle, LineChart, Target } from "lucide-react";
+import { downloadFile, useApi } from "../api";
+import { useWorkspace } from "../workspace";
 import type { Forecast } from "../types";
-import { gbp, gbpCompact, num, pct, signedPct, weekLabel } from "../format";
-import { ChartCard, ChartTooltip, ErrorBlock, InfoNote, LoadingBlock, StatCard } from "../components/ui";
+import { axisMoney, gbp, gbpCompact, num, pct, weekLabel } from "../format";
+import { ChartCard, ChartTooltip, DownloadButton, EmptyBlock, ErrorBlock, InfoNote, LoadingBlock, StatCard } from "../components/ui";
 
 interface ChartPoint {
   week: string;
@@ -27,10 +28,23 @@ interface ChartPoint {
 }
 
 export default function ForecastPage() {
+  const ws = useWorkspace();
   const { data, loading, error, reload } = useApi<Forecast>("/api/forecast");
   const [seriesName, setSeriesName] = useState("Total");
 
-  const selected = data?.series[seriesName] ?? data?.series["Total"];
+  const seriesKeys = useMemo(() => {
+    if (!data?.series) return [];
+    const keys = Object.keys(data.series);
+    const ordered = [
+      ...(data.series["Total"] ? ["Total"] : []),
+      ...(data.categories ?? []).filter((c) => c !== "Total" && data.series[c]),
+      ...keys.filter((k) => k !== "Total" && !(data.categories ?? []).includes(k)),
+    ];
+    return Array.from(new Set(ordered));
+  }, [data]);
+
+  const activeName = data?.series?.[seriesName] ? seriesName : seriesKeys[0] ?? "Total";
+  const selected = data?.series?.[activeName];
 
   const chartData = useMemo<ChartPoint[]>(() => {
     if (!data || !selected) return [];
@@ -80,45 +94,49 @@ export default function ForecastPage() {
   if (error) return <ErrorBlock message={error} onRetry={reload} />;
   if (!data || !selected) return null;
 
+  const horizon = data.future_horizon_weeks ?? selected.future.length;
   const futureSum = selected.future.reduce((s, f) => s + f.predicted, 0);
   const lowerSum = selected.future.reduce((s, f) => s + f.lower, 0);
   const upperSum = selected.future.reduce((s, f) => s + f.upper, 0);
   const futureAvg = futureSum / Math.max(1, selected.future.length);
   const holdoutStart = data.holdout.start;
   const holdoutEnd = data.holdout.end;
+  const holdoutWeeks = data.holdout.weeks;
 
-  const comparisonRows = Object.entries(data.comparison)
+  const comparisonRows = Object.entries(data.comparison ?? {})
     .map(([model, m]) => ({ model, ...m }))
     .sort((a, b) => (a.wmape ?? 0) - (b.wmape ?? 0));
-  const bestWmape = Math.min(...comparisonRows.map((r) => r.wmape ?? 999));
+  const bestWmape = comparisonRows.length ? Math.min(...comparisonRows.map((r) => r.wmape ?? 999)) : 0;
 
-  const perSeries = data.categories.map((c) => ({
-    name: c,
-    wmape: data.series[c].metrics.wmape,
-    mae: data.series[c].metrics.mae,
-    rmse: data.series[c].metrics.rmse,
-  }));
-  const maxSeriesWmape = Math.max(...perSeries.map((p) => p.wmape));
+  const perSeries = seriesKeys
+    .filter((name) => data.series[name]?.metrics)
+    .map((name) => ({
+      name,
+      wmape: data.series[name].metrics.wmape,
+      mae: data.series[name].metrics.mae,
+      rmse: data.series[name].metrics.rmse,
+    }));
+  const maxSeriesWmape = Math.max(0.01, ...perSeries.map((p) => p.wmape));
 
   return (
     <div className="page">
       <section className="kpi-grid kpi-grid-5">
         <StatCard
-          label={`Backtest WMAPE · ${seriesName}`}
+          label={`Backtest WMAPE · ${activeName}`}
           value={pct(selected.metrics.wmape, 2)}
           icon={<Target size={18} />}
           accent="teal"
-          sub="Weighted MAPE over 12 holdout weeks"
+          sub={`Weighted MAPE over ${holdoutWeeks} holdout weeks`}
         />
         <StatCard
-          label={`MAE · ${seriesName}`}
+          label={`MAE · ${activeName}`}
           value={gbp(selected.metrics.mae)}
           icon={<GaugeCircle size={18} />}
           accent="indigo"
           sub={`RMSE ${gbp(selected.metrics.rmse)}`}
         />
         <StatCard
-          label="Next 8 weeks (point forecast)"
+          label={`Next ${horizon} weeks (point forecast)`}
           value={gbpCompact(futureSum)}
           icon={<LineChart size={18} />}
           accent="sky"
@@ -129,7 +147,7 @@ export default function ForecastPage() {
           value={data.best_model}
           icon={<CheckCircle2 size={18} />}
           accent="amber"
-          sub={`Chosen on holdout WMAPE · ${data.future_horizon_weeks}-week horizon`}
+          sub={`Chosen on holdout WMAPE · ${horizon}-week horizon`}
         />
         <StatCard
           label="History"
@@ -141,18 +159,31 @@ export default function ForecastPage() {
       </section>
 
       <ChartCard
-        title="Weekly revenue: actuals, backtest and 8-week forecast"
+        title={`Weekly revenue: actuals, backtest and ${horizon}-week forecast`}
         subtitle="Solid line = actual weekly revenue · dashed amber = holdout backtest prediction · indigo line + shaded band = point forecast with 80% interval (P10–P90)"
         right={
-          <div className="series-picker">
-            <label htmlFor="series-select">Series</label>
-            <select id="series-select" value={seriesName} onChange={(e) => setSeriesName(e.target.value)}>
-              {data.categories.map((c) => (
-                <option key={c} value={c}>
-                  {c === "Total" ? "Total (all categories)" : c}
-                </option>
-              ))}
-            </select>
+          <div className="chart-actions">
+            <div className="series-picker">
+              <label htmlFor="series-select">Series</label>
+              <select id="series-select" value={activeName} onChange={(e) => setSeriesName(e.target.value)}>
+                {seriesKeys.map((c) => (
+                  <option key={c} value={c}>
+                    {c === "Total" ? "Total (all categories)" : c}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <DownloadButton
+              label="Export CSV"
+              icon={<Download size={14} />}
+              title={`Download the ${activeName} forecast as CSV`}
+              onDownload={() =>
+                downloadFile(
+                  `/api/workspaces/${encodeURIComponent(ws.activeId)}/exports/forecast.csv?series=${encodeURIComponent(activeName)}`,
+                  { workspace: null, fallbackName: "forecast.csv" },
+                )
+              }
+            />
           </div>
         }
         footer={
@@ -165,55 +196,61 @@ export default function ForecastPage() {
           </div>
         }
       >
-        <ResponsiveContainer width="100%" height={380}>
-          <ComposedChart data={chartData} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
-            <defs>
-              <linearGradient id="actualFill" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#3B9181" stopOpacity={0.18} />
-                <stop offset="100%" stopColor="#3B9181" stopOpacity={0.0} />
-              </linearGradient>
-            </defs>
-            <CartesianGrid stroke="rgba(22,18,16,0.07)" vertical={false} />
-            <XAxis
-              dataKey="week"
-              tickFormatter={weekLabel}
-              tick={{ fill: "#8A90A0", fontSize: 11 }}
-              axisLine={false}
-              tickLine={false}
-              minTickGap={44}
-            />
-            <YAxis
-              tick={{ fill: "#8A90A0", fontSize: 11 }}
-              axisLine={false}
-              tickLine={false}
-              tickFormatter={(v) => `£${gbpCompact(v).replace("£", "")}`}
-              width={56}
-            />
-            <Tooltip
-              content={
-                <ChartTooltip
-                  labelFormatter={(w: string) => `Week of ${weekLabel(w)}`}
-                  formatter={(v: number, p: any) => {
-                    const key = p?.dataKey;
-                    if (key === "band" || key === "lower") return null;
-                    return gbp(v, 0);
-                  }}
-                />
-              }
-              cursor={{ stroke: "#B4BDCA", strokeDasharray: "4 4" }}
-            />
-            <Area type="monotone" dataKey="actual" name="Actual" stroke="#3B9181" strokeWidth={2.2} fill="url(#actualFill)" dot={false} connectNulls={false} />
-            <Area stackId="band" dataKey="lower" stroke="none" fill="none" fillOpacity={0} legendType="none" tooltipType="none" />
-            <Area stackId="band" dataKey="band" name="80% band" stroke="none" fill="#4734F6" fillOpacity={0.2} legendType="none" tooltipType="none" />
-            <Line type="monotone" dataKey="holdoutPred" name="Holdout prediction" stroke="#F8AF1C" strokeWidth={2.2} strokeDasharray="6 4" dot={false} connectNulls={false} />
-            <Line type="monotone" dataKey="forecast" name="Forecast" stroke="#4734F6" strokeWidth={2.6} dot={false} connectNulls={false} />
-            <ReferenceLine x={holdoutStart} stroke="#646A78" strokeDasharray="4 4" label={{ value: "Backtest start", position: "insideTopLeft", fill: "#B4BDCA", fontSize: 11 }} />
-          </ComposedChart>
-        </ResponsiveContainer>
+        {chartData.length === 0 ? (
+          <EmptyBlock message="No forecast points are available for this series." />
+        ) : (
+          <ResponsiveContainer width="100%" height={380}>
+            <ComposedChart data={chartData} margin={{ top: 10, right: 12, left: 0, bottom: 0 }}>
+              <defs>
+                <linearGradient id="actualFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#3B9181" stopOpacity={0.18} />
+                  <stop offset="100%" stopColor="#3B9181" stopOpacity={0.0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid stroke="rgba(22,18,16,0.07)" vertical={false} />
+              <XAxis
+                dataKey="week"
+                tickFormatter={weekLabel}
+                tick={{ fill: "#8A90A0", fontSize: 11 }}
+                axisLine={false}
+                tickLine={false}
+                minTickGap={44}
+              />
+              <YAxis
+                tick={{ fill: "#8A90A0", fontSize: 11 }}
+                axisLine={false}
+                tickLine={false}
+                tickFormatter={axisMoney}
+                width={64}
+              />
+              <Tooltip
+                content={
+                  <ChartTooltip
+                    labelFormatter={(w: string) => `Week of ${weekLabel(w)}`}
+                    formatter={(v: number, p: any) => {
+                      const key = p?.dataKey;
+                      if (key === "band" || key === "lower") return null;
+                      return gbp(v, 0);
+                    }}
+                  />
+                }
+                cursor={{ stroke: "#B4BDCA", strokeDasharray: "4 4" }}
+              />
+              <Area type="monotone" dataKey="actual" name="Actual" stroke="#3B9181" strokeWidth={2.2} fill="url(#actualFill)" dot={false} connectNulls={false} />
+              <Area stackId="band" dataKey="lower" stroke="none" fill="none" fillOpacity={0} legendType="none" tooltipType="none" />
+              <Area stackId="band" dataKey="band" name="80% band" stroke="none" fill="#4734F6" fillOpacity={0.2} legendType="none" tooltipType="none" />
+              <Line type="monotone" dataKey="holdoutPred" name="Holdout prediction" stroke="#F8AF1C" strokeWidth={2.2} strokeDasharray="6 4" dot={false} connectNulls={false} />
+              <Line type="monotone" dataKey="forecast" name="Forecast" stroke="#4734F6" strokeWidth={2.6} dot={false} connectNulls={false} />
+              {holdoutStart && (
+                <ReferenceLine x={holdoutStart} stroke="#646A78" strokeDasharray="4 4" label={{ value: "Backtest start", position: "insideTopLeft", fill: "#B4BDCA", fontSize: 11 }} />
+              )}
+            </ComposedChart>
+          </ResponsiveContainer>
+        )}
       </ChartCard>
 
       <section className="grid grid-2">
-        <ChartCard title={`Holdout comparison — Total revenue (${data.holdout.weeks} weeks)`} subtitle="All models scored on the same future window; lower is better">
+        <ChartCard title={`Holdout comparison — ${activeName} (${holdoutWeeks} weeks)`} subtitle="All models scored on the same future window; lower is better">
           <div className="table-wrap">
             <table className="table">
               <thead>
@@ -245,97 +282,114 @@ export default function ForecastPage() {
           </div>
           <InfoNote>
             The backtest simulates real deployment: the model that produced these predictions was trained only on weeks up to{" "}
-            <strong>{data.holdout.origin_week}</strong> and scored on the following {data.holdout.weeks} weeks ({holdoutStart} → {holdoutEnd}).
+            <strong>{data.holdout.origin_week}</strong> and scored on the following {holdoutWeeks} weeks ({holdoutStart} → {holdoutEnd}).
             The future forecast is produced by refitting the same specification on all history.
           </InfoNote>
         </ChartCard>
 
-        <ChartCard title="Next 8 weeks — forecast table" subtitle={`Point forecast with 80% prediction band for ${seriesName}`}>
-          <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Week starting</th>
-                  <th className="num">Forecast</th>
-                  <th className="num">Lower (P10)</th>
-                  <th className="num">Upper (P90)</th>
-                  <th className="num">P90 − P10</th>
-                </tr>
-              </thead>
-              <tbody>
-                {selected.future.map((f) => (
-                  <tr key={f.week}>
-                    <td className="strong">{weekLabel(f.week)}</td>
-                    <td className="num strong">{gbp(f.predicted)}</td>
-                    <td className="num muted">{gbp(f.lower)}</td>
-                    <td className="num muted">{gbp(f.upper)}</td>
-                    <td className="num">{gbp(f.upper - f.lower, 0)}</td>
+        <ChartCard title={`Next ${horizon} weeks — forecast table`} subtitle={`Point forecast with 80% prediction band for ${activeName}`}>
+          {selected.future.length === 0 ? (
+            <EmptyBlock message="No future forecast rows are available for this series." />
+          ) : (
+            <div className="table-wrap">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Week starting</th>
+                    <th className="num">Forecast</th>
+                    <th className="num">Lower (P10)</th>
+                    <th className="num">Upper (P90)</th>
+                    <th className="num">P90 − P10</th>
                   </tr>
-                ))}
-                <tr className="row-total">
-                  <td className="strong">Total</td>
-                  <td className="num strong">{gbp(futureSum)}</td>
-                  <td className="num muted">{gbp(lowerSum)}</td>
-                  <td className="num muted">{gbp(upperSum)}</td>
-                  <td className="num">{gbp(upperSum - lowerSum, 0)}</td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>
+                  {selected.future.map((f) => (
+                    <tr key={f.week}>
+                      <td className="strong">{weekLabel(f.week)}</td>
+                      <td className="num strong">{gbp(f.predicted)}</td>
+                      <td className="num muted">{gbp(f.lower)}</td>
+                      <td className="num muted">{gbp(f.upper)}</td>
+                      <td className="num">{gbp(f.upper - f.lower, 0)}</td>
+                    </tr>
+                  ))}
+                  <tr className="row-total">
+                    <td className="strong">Total</td>
+                    <td className="num strong">{gbp(futureSum)}</td>
+                    <td className="num muted">{gbp(lowerSum)}</td>
+                    <td className="num muted">{gbp(upperSum)}</td>
+                    <td className="num">{gbp(upperSum - lowerSum, 0)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          )}
           <p className="fine-print">
-            P90 − P10 is the width of the 80% prediction interval in pounds. The week of 26 Dec is expected to be a near-closed
-            post-Christmas week (as it was in 2010), so its point forecast is tiny and its interval spans from almost nothing to
-            a normal trading week — read that week as "low or normal", not as a precise number.
+            P90 − P10 is the width of the 80% prediction interval in the workspace currency. A wide interval means the model is
+            uncertain about that week — read it as a range rather than a precise number. Calendar quirks in your own data (holidays,
+            closed weeks) show up as unusually wide bands.
           </p>
         </ChartCard>
       </section>
 
       <section className="grid grid-1-2">
-        <ChartCard title="Forecast drivers" subtitle="LightGBM gain-based feature importance (share of total gain, %)">
-          <div className="imp-list">
-            {data.feature_importance.map((f, i) => (
-              <div className="imp-row" key={f.feature}>
-                <span className="imp-rank">{i + 1}</span>
-                <span className="imp-name">{f.feature}</span>
-                <div className="imp-track">
-                  <div
-                    className="imp-fill"
-                    style={{
-                      width: `${(f.importance_pct / data.feature_importance[0].importance_pct) * 100}%`,
-                      background: i < 3 ? "linear-gradient(90deg,#3B9181,#3B82F6)" : "rgba(71,52,246,0.8)",
-                    }}
-                  />
-                </div>
-                <span className="imp-val">{pct(f.importance_pct, 1)}</span>
-              </div>
-            ))}
-          </div>
-        </ChartCard>
-
-        <ChartCard title="Accuracy by category" subtitle="Backtest WMAPE (%) of the selected model per series — Total is the most accurate">
-          <div className="hbars-compact">
-            {perSeries
-              .sort((a, b) => a.wmape - b.wmape)
-              .map((p) => (
-                <div className="hbar-row" key={p.name}>
-                  <span className="hbar-label">{p.name === "Total" ? "Total" : p.name}</span>
-                  <div className="hbar-track">
+        <ChartCard title="Forecast drivers" subtitle={`Feature importance for ${activeName} (share of total gain, %)`}>
+          {(data.feature_importance ?? []).length === 0 ? (
+            <EmptyBlock message="No feature importance is available for this forecast." />
+          ) : (
+            <div className="imp-list">
+              {data.feature_importance.map((f, i) => (
+                <div className="imp-row" key={f.feature}>
+                  <span className="imp-rank">{i + 1}</span>
+                  <span className="imp-name">{f.feature}</span>
+                  <div className="imp-track">
                     <div
-                      className="hbar-fill"
+                      className="imp-fill"
                       style={{
-                        width: `${Math.max(3, (p.wmape / maxSeriesWmape) * 100)}%`,
-                        background: p.name === "Total" ? "linear-gradient(90deg,#3B9181,#3B82F6)" : p.wmape < 25 ? "rgba(71,52,246,0.8)" : "rgba(248,175,28,0.8)",
+                        width: `${Math.max(2, (f.importance_pct / Math.max(0.01, data.feature_importance[0].importance_pct)) * 100)}%`,
+                        background: i < 3 ? "linear-gradient(90deg,#3B9181,#3B82F6)" : "rgba(71,52,246,0.8)",
                       }}
                     />
                   </div>
-                  <span className="hbar-val">{pct(p.wmape, 1)}</span>
+                  <span className="imp-val">{pct(f.importance_pct, 1)}</span>
                 </div>
               ))}
-          </div>
+            </div>
+          )}
+        </ChartCard>
+
+        <ChartCard title="Accuracy by series" subtitle="Backtest WMAPE (%) of the selected model per series — lower is more accurate">
+          {perSeries.length === 0 ? (
+            <EmptyBlock message="No per-series accuracy is available." />
+          ) : (
+            <div className="hbars-compact">
+              {perSeries
+                .sort((a, b) => a.wmape - b.wmape)
+                .map((p) => (
+                  <div className="hbar-row" key={p.name}>
+                    <span className="hbar-label">{p.name === "Total" ? "Total" : p.name}</span>
+                    <div className="hbar-track">
+                      <div
+                        className="hbar-fill"
+                        style={{
+                          width: `${Math.max(3, (p.wmape / maxSeriesWmape) * 100)}%`,
+                          background:
+                            p.name === "Total"
+                              ? "linear-gradient(90deg,#3B9181,#3B82F6)"
+                              : p.wmape < 25
+                                ? "rgba(71,52,246,0.8)"
+                                : "rgba(248,175,28,0.8)",
+                        }}
+                      />
+                    </div>
+                    <span className="hbar-val">{pct(p.wmape, 1)}</span>
+                  </div>
+                ))}
+            </div>
+          )}
           <InfoNote>
-            Small categories (Jewellery, Bath &amp; Beauty, Toys &amp; Games) have high revenue variance week-to-week, so their
-            relative error is larger. Aggregated forecasts stay well-calibrated; category-level numbers should be read with that
-            in mind. Two zero-sales weeks (post-Christmas closures) are included as zero-revenue weeks.
+            Relative error is typically higher for small or volatile series, where a few orders can swing a week's revenue.
+            Aggregated forecasts stay more stable — read category-level numbers with that in mind. The backtest window contains{" "}
+            {num(holdoutWeeks)} weeks and is scored on the same basis for every model.
           </InfoNote>
         </ChartCard>
       </section>
