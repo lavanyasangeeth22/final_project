@@ -13,6 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
+from . import auth as auth_mod
 from . import exports as export_mod
 from . import jobs as job_mod
 from . import uploads as upload_mod
@@ -34,6 +35,7 @@ except Exception:  # pragma: no cover - samples are optional at import time
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    auth_mod.validate_auth_config()
     try:
         info = job_mod.startup_recovery()
         if info.get("failed_jobs") or info.get("staging_removed"):
@@ -867,6 +869,20 @@ class AssistantChatRequest(BaseModel):
     messages: list[AssistantMessage] = Field(min_length=1, max_length=40)
     page: str | None = Field(default=None, max_length=200)
     workspace: str = Field(default="demo", max_length=64)
+
+
+@app.get("/api/auth/me")
+def auth_me(request: Request) -> dict[str, Any]:
+    user = auth_mod.optional_user(request)
+    return {
+        "mode": auth_mod.auth_mode(),
+        "authenticated": user is not None,
+        "user": (
+            {"id": user.id, "email": user.email, "role": user.role, "is_local": user.is_local}
+            if user is not None
+            else None
+        ),
+    }
 
 
 @app.get("/api/assistant/status")

@@ -9,7 +9,7 @@
 | **Code baseline** | `main` at `0d6e7d5` (Phase 1 shipped) + polish/CI commit |
 | **Pending change described here** | Narrow-laptop responsive polish, pandas 4 warning fixes, GitHub Actions CI workflow |
 | **Current release** | RetailPulse v1.1 — UCI demo + local multi-workspace analytics |
-| **Next approved work** | Phase 2 (accounts, roles, connectors, public hosting) not started |
+| **Next approved work** | Connect Supabase & Vercel for deployment / start Phase 2 M2 (frontend auth + RBAC enforcement) |
 
 ## 1. What is going on now (plain English)
 
@@ -120,7 +120,7 @@ These are local verification results, not a CI guarantee. No CI pipeline exists 
 | Item | State |
 | --- | --- |
 | Automated frontend tests | Not started |
-| Phase 2 — accounts, roles, sharing, connectors, scheduled refresh | Not started |
+| Phase 2 — accounts, roles, sharing, connectors, public hosting | **M1 foundation built** (`Vercel Hobby + Supabase Free + GitHub Actions`; **85/85** pytest passing) — see [PHASE_2_SPEC.md](PHASE_2_SPEC.md) |
 | Phase 3 — benchmarks, integrations, public API, monitoring | Not started |
 | Public hosting / deployment hardening | Not started (no Dockerfile; app is localhost-oriented and unauthenticated) |
 

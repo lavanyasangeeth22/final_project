@@ -12,7 +12,8 @@ run, test, deploy, troubleshoot and extend the project from any machine.
 | Understand the product, requirements, setup, architecture, models, API and maintenance | [Project Handbook](PROJECT_HANDBOOK.md) |
 | Know what is done, what is not done, what is happening now and what comes next | [Status & Roadmap](STATUS.md) |
 | Run, stop, rebuild, rotate keys, troubleshoot, back up or deploy the app | [Operations Runbook](RUNBOOK.md) |
-| Build or review the approved next upgrade ("bring your own data") | [Phase 1 Specification](PHASE_1_SPEC.md) |
+| Build or review the shipped "bring your own data" design contract | [Phase 1 Specification](PHASE_1_SPEC.md) |
+| Plan accounts, auth, sharing, connectors and public hosting | [Phase 2 Specification](PHASE_2_SPEC.md) |
 | See screenshots and the detailed model-results tables | [Root README](../README.md) |
 
 ## The project in 30 seconds
@@ -41,7 +42,8 @@ run, test, deploy, troubleshoot and extend the project from any machine.
 | [PROJECT_HANDBOOK.md](PROJECT_HANDBOOK.md) | Master reference: purpose, users, requirements, setup, configuration, architecture, data, models, API, frontend, QA, security, limitations, change recipes, glossary | Architecture, requirements, endpoints, model behaviour or setup changes |
 | [STATUS.md](STATUS.md) | Point-in-time status: verified health, done / in progress / approved next / not started, decisions, known debt, open questions | Any release, decision or meaningful status change |
 | [RUNBOOK.md](RUNBOOK.md) | Operator procedures: start/stop, health checks, rebuilds, AI-key handling, testing, troubleshooting, backups, deployment, rollback, upgrades | Operational commands or deployment model changes |
-| [PHASE_1_SPEC.md](PHASE_1_SPEC.md) | Implementation brief and acceptance criteria for multi-dataset workspaces, uploads, column mapping, background jobs, exports and workspace-grounded assistant | Phase 1 decisions change or implementation begins |
+| [PHASE_1_SPEC.md](PHASE_1_SPEC.md) | Design contract and acceptance criteria for multi-dataset workspaces, uploads, column mapping, background jobs, exports and workspace-grounded assistant (implemented) | Phase 1 maintenance or contract updates |
+| [PHASE_2_SPEC.md](PHASE_2_SPEC.md) | Draft implementation brief for accounts, auth/RBAC, DB/object storage, durable jobs, share links, white-label PDFs, connectors, streaming AI and public hosting | Phase 2 decisions change or implementation begins |
 | [../README.md](../README.md) | Public-facing project readme: screenshots, quick start, detailed model results, responsible-use notes | UI, screenshots, results or public setup changes |
 | [../.env.example](../.env.example) | Template for the local AI configuration in `.env` | AI config keys or provider defaults change |
 
