@@ -6,10 +6,10 @@
 | | |
 | --- | --- |
 | **Last updated** | 2026-12-28 |
-| **Code baseline** | `main` at `2d68b96` (pushed to `origin`) + uncommitted Phase 1 implementation |
-| **Pending change described here** | Phase 1 — bring your own data (implemented, verified, ready to commit/push) |
-| **Current release** | RetailPulse v1.1 (working tree) — UCI demo + local multi-workspace analytics |
-| **Next approved work** | Release commit/push for Phase 1; Phase 2 (accounts, roles, connectors) not started |
+| **Code baseline** | `main` at `0d6e7d5` (Phase 1 shipped) + polish/CI commit |
+| **Pending change described here** | Narrow-laptop responsive polish, pandas 4 warning fixes, GitHub Actions CI workflow |
+| **Current release** | RetailPulse v1.1 — UCI demo + local multi-workspace analytics |
+| **Next approved work** | Phase 2 (accounts, roles, connectors, public hosting) not started |
 
 ## 1. What is going on now (plain English)
 
@@ -32,11 +32,11 @@ screenshots have been refreshed.
 
 | Check | Result |
 | --- | --- |
-| Frontend production build (`npm run build`: `tsc -b && vite build`) | **Pass** — `dist/index.html` (0.91 kB), `assets/index-CtxOsy1f.css` (90.26 kB), `assets/index-BQo1xqrj.js` (878.70 kB) |
-| Backend automated suite (`pytest backend/tests -q`) | **79 passed, 0 failed** (18 deprecation warnings from Starlette `TestClient` / pandas 4 `ExcelFile.parse` & `dt.weekday`) |
-| API smoke test (`backend/smoke_test.py`) | **24 PASS / 0 FAIL** against fresh uvicorn on `:8011` (`demo` parity unchanged) |
+| Frontend production build (`npm run build`: `tsc -b && vite build`) | **Pass** — `dist/index.html` (0.91 kB), `assets/index-JaxNq3ct.css` (90.34 kB), `assets/index-Fe3Ir9TO.js` (878.70 kB) |
+| Backend automated suite (`pytest backend/tests -q`) | **79 passed, 0 failed** (1 upstream Starlette `TestClient` notice; all 17 pandas 4 warnings resolved) |
+| API smoke test (`backend/smoke_test.py`) | **24 PASS / 0 FAIL** against fresh uvicorn (`demo` parity unchanged); also wired into `.github/workflows/ci.yml` |
 | `GET /api/health` | `status: "ok"`, all five demo artifacts `true` |
-| Browser QA (headless Chromium) | `1440×1000`, `1280×720`, `1024×900`, `768×1000`, `390×844` — zero horizontal overflow, zero console errors; topbar tabs fully visible (`tabsScroll === tabsClient` at 1440px for both `demo` and `ready_with_warnings`) |
+| Browser QA (headless Chromium) | `1440×1000`, `1280×720`, `1024×900`, `1015×938`, `768×1000`, `390×844` — zero horizontal overflow, zero console errors, clean 2-row topbar at `≤1024px`, footer clears floating Pulse AI button (`overlap: false`) |
 | Screenshots (`docs/screenshots/01`–`18`) | All 18 screenshots captured/refreshed with the current build |
 | Git working tree | Uncommitted Phase 1 implementation + docs/screenshots; `data/workspaces/` and `.gstack/` git-ignored |
 
@@ -112,14 +112,14 @@ These are local verification results, not a CI guarantee. No CI pipeline exists 
 - [x] README model results, limitations and setup.
 - [x] Browser QA across desktop + mobile viewports, zero console errors, screenshots `01`–`18`.
 - [x] Documentation hub + handbook + status + runbook + Phase 1 spec updated for shipped Phase 1.
-- [ ] Automated frontend tests, CI workflow, container image — not started.
+- [x] GitHub Actions CI workflow (`.github/workflows/ci.yml`: frontend build + backend `pytest` + API smoke test).
+- [ ] Automated frontend tests, container image — not started.
 
 ## 4. What is in progress / not done
 
 | Item | State |
 | --- | --- |
-| Commit & push Phase 1 working tree to `origin main` | Ready for user review / confirmation |
-| Automated frontend tests + CI workflow | Not started |
+| Automated frontend tests | Not started |
 | Phase 2 — accounts, roles, sharing, connectors, scheduled refresh | Not started |
 | Phase 3 — benchmarks, integrations, public API, monitoring | Not started |
 | Public hosting / deployment hardening | Not started (no Dockerfile; app is localhost-oriented and unauthenticated) |

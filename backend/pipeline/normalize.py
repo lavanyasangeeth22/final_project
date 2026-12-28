@@ -794,7 +794,7 @@ def read_table(path: Path, ext: str, sheet_name: str | None = None) -> tuple[pd.
             if chosen not in sheets:
                 raise UploadFormatError(f"Sheet '{chosen}' was not found. Available sheets: {', '.join(sheets)}.")
             try:
-                df = xl.parse(sheet_name=chosen)
+                df = pd.read_excel(xl, sheet_name=chosen)
             except Exception as exc:  # noqa: BLE001
                 raise UploadFormatError(f"Sheet '{chosen}' could not be read: {type(exc).__name__}.") from None
             if df.empty:
@@ -802,7 +802,7 @@ def read_table(path: Path, ext: str, sheet_name: str | None = None) -> tuple[pd.
         else:
             for sh in sheets:
                 try:
-                    cand = xl.parse(sheet_name=sh)
+                    cand = pd.read_excel(xl, sheet_name=sh)
                 except Exception:  # noqa: BLE001
                     continue
                 if not cand.empty:

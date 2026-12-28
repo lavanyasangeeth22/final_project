@@ -564,7 +564,7 @@ def _eda_summary(df: pd.DataFrame, tx_week: pd.DataFrame, cf: pd.DataFrame, q: d
 
     weekday_names = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
     weekday = (
-        df.groupby(df["date"].dt.weekday)
+        df.groupby(df["date"].dt.day_of_week)
         .agg(revenue=("revenue", "sum"), orders=("invoice", "nunique"))
         .reindex(range(7), fill_value=0)
     )
@@ -817,7 +817,7 @@ def prepare_data(
     week_min, week_max = full_week_bounds(df["date"].min(), df["date"].max())
     if week_min is not None and week_max is not None:
         tx_week = df.assign(
-            week_start=df["date"] - pd.to_timedelta(df["date"].dt.weekday, unit="D")
+            week_start=df["date"] - pd.to_timedelta(df["date"].dt.day_of_week, unit="D")
         )
         tx_week = tx_week.loc[(tx_week["week_start"] >= week_min) & (tx_week["week_start"] <= week_max)].copy()
         weekly = (
