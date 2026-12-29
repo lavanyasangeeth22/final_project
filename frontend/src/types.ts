@@ -500,6 +500,37 @@ export interface WorkspaceSummary {
   last_error?: string | null;
   source_label?: string | null;
   needs_rerun?: boolean;
+  /** The signed-in user's role for this workspace (hosted auth modes only). */
+  role?: OrgRole | string | null;
+}
+
+/* --------------------------------------------------------------------------
+   Phase 2 - auth & organisations
+   -------------------------------------------------------------------------- */
+export type OrgRole = "owner" | "admin" | "editor" | "viewer";
+
+export interface AuthUser {
+  id: string;
+  email: string | null;
+  role: string;
+  is_local: boolean;
+}
+
+export interface AuthMe {
+  mode: string;
+  authenticated: boolean;
+  user: AuthUser | null;
+}
+
+export interface AuthResult extends AuthMe {
+  email_confirmation_required?: boolean;
+}
+
+export interface OrgMembership {
+  id: string;
+  name: string;
+  slug: string;
+  role: OrgRole | string;
 }
 
 export interface JobInfo {

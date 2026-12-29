@@ -18,6 +18,7 @@ import Modal from "./Modal";
 import JobProgress from "./JobProgress";
 import { ApiError, apiGet, apiPost, apiUpload, useApi } from "../api";
 import { useWorkspace } from "../workspace";
+import { useAuth } from "../auth";
 import { CURRENCY_OPTIONS, num } from "../format";
 import type {
   CanonicalField,
@@ -138,6 +139,7 @@ function validateMapping(
 
 export default function UploadWizard() {
   const ws = useWorkspace();
+  const auth = useAuth();
   const navigate = useNavigate();
   const open = ws.wizardOpen;
 
@@ -454,7 +456,9 @@ export default function UploadWizard() {
     choose: {
       eyebrow: "Add your data",
       title: "Bring your own sales data",
-      subtitle: "Upload a CSV or Excel export, or explore a synthetic sample dataset. Nothing leaves this machine.",
+      subtitle: auth.authRequired
+        ? "Upload a CSV or Excel export, or explore a synthetic sample dataset. New workspaces are private to your organisation."
+        : "Upload a CSV or Excel export, or explore a synthetic sample dataset. Nothing leaves this machine.",
     },
     map: {
       eyebrow: "Step 2 of 4 · Map columns",

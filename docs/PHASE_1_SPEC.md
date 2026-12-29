@@ -1,13 +1,15 @@
 # Phase 1 Specification — Bring Your Own Data
 
-> **Status: IMPLEMENTED (pending release commit).** Phase 1 is implemented across backend,
-> pipeline, samples, exports, tests, frontend UI and screenshots on top of code baseline `86c6118`
-> (docs baseline `2d68b96`). This document remains the design contract and acceptance checklist.
+> **Status: SHIPPED (`0d6e7d5`, polished `b53af2d`).** Phase 1 is implemented across backend,
+> pipeline, samples, exports, tests, frontend UI and screenshots; GitHub Actions CI was added in
+> `b53af2d` and Phase 2 starts from `fa3eda7`. This document remains the design contract and
+> acceptance checklist (hosted auth/RBAC from Phase 2 M2 is additive; `RP_AUTH_MODE=local` keeps the
+> Phase 1 local-only boundary).
 
 | | |
 | --- | --- |
-| **Last updated** | 2026-12-28 |
-| **Code baseline** | `main` at `2d68b96` (docs) + uncommitted Phase 1 implementation |
+| **Last updated** | 2026-12-29 |
+| **Code baseline** | `main` at `0d6e7d5` (Phase 1) + `b53af2d` (polish/CI) + `fa3eda7` (Phase 2 M1) |
 | **Depends on** | [Handbook](PROJECT_HANDBOOK.md) · [Runbook](RUNBOOK.md) · [Status](STATUS.md) |
 | **Primary outcome** | A user can upload their own order export (or load a sample), map columns, run the existing analytics pipeline in an isolated workspace, use every supported dashboard page/simulator/assistant on that data, and export results — while the bundled UCI demo stays unchanged |
 
@@ -431,8 +433,10 @@ returned from `POST /api/workspaces` and in the wizard.
 ## 8. Security, privacy and data handling
 
 - **Boundary:** Phase 1 = local/single-user; workspace selection is a data-partition key, **not an
-  authorization boundary**. Do not expose an instance holding third-party customer data publicly
-  until Phase 2 adds accounts/auth/TLS and deployment hardening. Document this in the UI/README.
+  authorization boundary**. Do not expose an instance holding third-party customer data publicly in
+  `RP_AUTH_MODE=local`. Phase 2 M2 adds hosted Supabase Auth + role checks (`supabase`/`required`),
+  but TLS-aware deployment hardening and live Supabase verification are still required before public
+  customer-data use. Document this in the UI/README.
 - **Upload hardening:** validate extension + parsed content, size/row/column limits, sanitize
   filenames, never join user paths outside workspace root, stream/reject oversized files, disable
   Excel macros/external links (read-only/data-only), limit archive expansion by reading workbook

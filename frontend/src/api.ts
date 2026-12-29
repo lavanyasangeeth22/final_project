@@ -90,6 +90,8 @@ function isWorkspaceIndependent(path: string): boolean {
   return (
     path.startsWith("/api/workspaces") ||
     path.startsWith("/api/samples") ||
+    path.startsWith("/api/auth") ||
+    path.startsWith("/api/orgs") ||
     path === "/api/workspaces"
   );
 }
@@ -149,6 +151,8 @@ export async function apiRequest<T>(path: string, opts: RequestOptions = {}): Pr
     method: opts.method ?? (opts.body !== undefined || opts.formData ? "POST" : "GET"),
     headers,
     body,
+    // Send the HttpOnly session cookie on same-origin and cross-origin (VITE_API_BASE) requests.
+    credentials: "include",
     signal: opts.signal,
   });
   return parse<T>(res);
@@ -208,6 +212,7 @@ export async function downloadRequest(
     method: opts.method ?? (hasBody ? "POST" : "GET"),
     headers: hasBody ? { "Content-Type": "application/json" } : undefined,
     body: hasBody ? JSON.stringify(opts.body) : undefined,
+    credentials: "include",
   });
   if (!res.ok) {
     let body: any = null;

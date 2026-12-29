@@ -1,8 +1,12 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ApiError, apiDelete, apiGet, apiPatch, apiPost, getApiWorkspace, setApiWorkspace } from "./api";
+import { roleAtLeast, roleLabel, useAuth } from "./auth";
 import { setActiveCurrency } from "./format";
 import type { JobInfo, ModuleKey, WorkspaceDetail, WorkspaceSummary } from "./types";
+
+const READ_ONLY_ADD_NOTICE =
+  "Your account has read-only access. Ask an organisation admin to upgrade your role to editor before adding or changing data.";
 
 const STORAGE_KEY = "rp-active-workspace";
 
@@ -69,6 +73,15 @@ export interface WorkspaceContextValue {
   settingsOpen: boolean;
   openSettings: () => void;
   closeSettings: () => void;
+  /* ---- Phase 2 permissions (UI hints; the backend enforces every rule) ---- */
+  /** The signed-in user's role on the active workspace (local mode = "owner"). */
+  activeRole: string | null;
+  /** True when the user may create workspaces (editor or higher in any organisation). */
+  canCreateWorkspace: boolean;
+  /** True when the user may change settings / rerun the active workspace. */
+  canEditActive: boolean;
+  /** True when the user may delete the active workspace (owner only). */
+  canDeleteActive: boolean;
 }
 
 const WorkspaceContext = createContext<WorkspaceContextValue | null>(null);
@@ -79,8 +92,9 @@ export function useWorkspace(): WorkspaceContextValue {
   return ctx;
 }
 
-export function WorkspaceProvider({ children }: { children: ReactNode }) {
-  const initialId = getApiWorkspace().id || "demo";
+export function WorkspaceProvider({ children, readOnlyDemo = false }: { children: ReactNode; readOnlyDemo?: boolean }) {
+  const auth = useAuth();
+  const initialId = readOnlyDemo ? "demo" : getApiWorkspace().id || "demo";
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[]>([]);
   const [listLoading, setListLoading] = useState(true);
   const [listError, setListError] = useState<string | null>(null);
@@ -95,6 +109,14 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const activeRef = useRef(activeId);
   activeRef.current = activeId;
   const [detailNonce, setDetailNonce] = useState(0);
+
+  /* Never overwrite the stored workspace while previewing the public demo anonymously. */
+  const persist = useCallback(
+    (id: string) => {
+      if (!readOnlyDemo) persistActive(id);
+    },
+    [readOnlyDemo],
+  );
 
   const applyDetail = useCallback((d: WorkspaceDetail) => {
     const ready = d.id === "demo" || (!!d.active_version && (d.state === "ready" || d.state === "ready_with_warnings"));
@@ -123,27 +145,31 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     (message: string) => {
       activeRef.current = "demo";
       setActiveId("demo");
-      persistActive("demo");
+      persist("demo");
       setApiWorkspace("demo", "", false);
       setDetail(null);
       setDetailLoading(true);
       setDetailError(null);
       setNotice(message);
     },
-    [],
+    [persist],
   );
 
-  const selectWorkspace = useCallback((id: string) => {
-    if (!id || id === activeRef.current) return;
-    activeRef.current = id;
-    setActiveId(id);
-    persistActive(id);
-    setApiWorkspace(id, "", false);
-    setDetail(null);
-    setDetailLoading(true);
-    setDetailError(null);
-    setSettingsOpen(false);
-  }, []);
+  const selectWorkspace = useCallback(
+    (id: string) => {
+      if (!id || id === activeRef.current) return;
+      if (readOnlyDemo && id !== "demo") return;
+      activeRef.current = id;
+      setActiveId(id);
+      persist(id);
+      setApiWorkspace(id, "", false);
+      setDetail(null);
+      setDetailLoading(true);
+      setDetailError(null);
+      setSettingsOpen(false);
+    },
+    [persist, readOnlyDemo],
+  );
 
   const refreshDetail = useCallback(async (): Promise<WorkspaceDetail | null> => {
     const id = activeRef.current;
@@ -271,11 +297,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     (ws: WorkspaceDetail) => {
       activeRef.current = ws.id;
       setActiveId(ws.id);
-      persistActive(ws.id);
+      persist(ws.id);
       applyDetail(ws);
       refreshList();
     },
-    [applyDetail, refreshList],
+    [applyDetail, refreshList, persist],
   );
 
   const removeWorkspace = useCallback(
@@ -371,12 +397,45 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     [activeDetail],
   );
 
-  const openWizard = useCallback((opts?: { sampleId?: string | null }) => {
-    setWizardSampleId(opts?.sampleId ?? null);
-    setWizardOpen(true);
-  }, []);
+  /* ------------------------------------------------------------------
+     Phase 2 permissions: derived from the signed-in identity and the
+     caller's role on the active workspace. The backend re-checks every
+     request, so these flags only shape the interface.
+     ------------------------------------------------------------------ */
+  const isLocal = auth.mode === "local" || auth.user?.is_local === true;
+  const activeSummary = workspaces.find((w) => w.id === activeId) ?? null;
+  const isDemoActive = activeId === "demo";
+  const activeRole: string | null = isLocal ? "owner" : isDemoActive ? "viewer" : activeSummary?.role ?? "viewer";
+  const canCreateWorkspace =
+    isLocal ||
+    auth.orgs.some((o) => roleAtLeast(o.role, "editor")) ||
+    workspaces.some((w) => roleAtLeast(w.role, "editor"));
+  const canEditActive = !isDemoActive && !activeDetail?.readonly && (isLocal || roleAtLeast(activeRole, "editor"));
+  const canDeleteActive = !isDemoActive && (isLocal || roleAtLeast(activeRole, "owner"));
+
+  const openWizard = useCallback(
+    (opts?: { sampleId?: string | null }) => {
+      if (!canCreateWorkspace) {
+        setNotice(READ_ONLY_ADD_NOTICE);
+        return;
+      }
+      setWizardSampleId(opts?.sampleId ?? null);
+      setWizardOpen(true);
+    },
+    [canCreateWorkspace],
+  );
   const closeWizard = useCallback(() => setWizardOpen(false), []);
-  const openSettings = useCallback(() => setSettingsOpen(true), []);
+  const openSettings = useCallback(() => {
+    if (!canEditActive) {
+      setNotice(
+        isDemoActive
+          ? "The built-in demo workspace is read-only. Add your own data to change settings."
+          : `Your role (${roleLabel(activeRole)}) can view this workspace but not change its settings.`,
+      );
+      return;
+    }
+    setSettingsOpen(true);
+  }, [canEditActive, isDemoActive, activeRole]);
   const closeSettings = useCallback(() => setSettingsOpen(false), []);
 
   const value = useMemo<WorkspaceContextValue>(
@@ -385,7 +444,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       listLoading,
       listError,
       activeId,
-      activeSummary: workspaces.find((w) => w.id === activeId) ?? null,
+      activeSummary,
       detail: activeDetail,
       detailLoading,
       detailError,
@@ -410,12 +469,17 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
       settingsOpen,
       openSettings,
       closeSettings,
+      activeRole,
+      canCreateWorkspace,
+      canEditActive,
+      canDeleteActive,
     }),
     [
-      workspaces, listLoading, listError, activeId, activeDetail, detailLoading, detailError, notice,
+      workspaces, listLoading, listError, activeId, activeSummary, activeDetail, detailLoading, detailError, notice,
       moduleAvailable, moduleReason, moduleWarnings, refreshList, refreshDetail, selectWorkspace,
       removeWorkspace, patchWorkspace, runWorkspace, createWorkspaceFromUpload, createSampleWorkspace,
       wizardOpen, wizardSampleId, openWizard, closeWizard, settingsOpen, openSettings, closeSettings,
+      activeRole, canCreateWorkspace, canEditActive, canDeleteActive,
     ],
   );
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 import threading
 from contextlib import asynccontextmanager
@@ -51,17 +52,25 @@ app = FastAPI(
         "Retail analytics: demand forecasting, customer segmentation, churn/CLV scoring, "
         "pricing elasticity and targeting simulation, plus multi-workspace 'bring your own data' "
         "pipelines. Every analytics endpoint accepts an optional `workspace` query parameter "
-        "(default `demo`, the read-only built-in workspace). Workspaces are a local data partition, "
-        "not an authorization boundary. Unavailable modules return 409 with `{detail, module, reason, workspace}`; "
+        "(default `demo`, the read-only built-in workspace). In local mode workspaces are a data partition; "
+        "with `RP_AUTH_MODE=supabase|required` every private workspace is guarded by Supabase session + org role. "
+        "Unavailable modules return 409 with `{detail, module, reason, workspace}`; "
         "a workspace that is still running returns 409 with `{detail, state, reason, workspace}`."
     ),
     version="1.1.0",
     lifespan=lifespan,
 )
+def _allowed_origins() -> list[str]:
+    return [o.strip().rstrip("/") for o in (os.environ.get("RP_ALLOWED_ORIGINS") or "").split(",") if o.strip()]
+
+
+# Local dev keeps the permissive Phase 1 CORS behaviour. Hosted modes only allow the
+# explicit origin allow-list (empty = same-origin only, which is the Vercel default).
+_ORIGINS = _allowed_origins() if auth_mod.auth_enabled() else ["*"]
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=False,
+    allow_origins=_ORIGINS,
+    allow_credentials=bool(_ORIGINS) and _ORIGINS != ["*"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -588,35 +597,122 @@ class RunWorkspaceRequest(BaseModel):
     config: dict[str, Any] | None = None
 
 
+def _audit_workspace(user: auth_mod.AuthUser | None, workspace_id: str, action: str, metadata: dict[str, Any] | None = None) -> None:
+    """Best-effort audit helper: resolves the org via membership and never breaks the request."""
+    if not auth_mod.auth_enabled() or user is None or user.is_local:
+        return
+    try:
+        org_id, _ = auth_mod.db.get_workspace_org_role(workspace_id, user.id)
+        if org_id:
+            auth_mod.db.log_audit_event(org_id, user.id, action, "workspace", workspace_id, metadata or {})
+    except auth_mod.db.DatabaseError:
+        pass
+
+
+_DOCS_PATHS = {"/docs", "/docs/", "/redoc", "/redoc/", "/openapi.json", "/docs/oauth2-redirect"}
+
+
+@app.middleware("http")
+async def _workspace_auth_guard(request: Request, call_next):
+    if auth_mod.auth_enabled() and request.method != "OPTIONS":
+        path = request.url.path
+        # Hosted modes do not expose interactive API docs publicly.
+        if path in _DOCS_PATHS:
+            return JSONResponse(status_code=404, content={"detail": "Not found"})
+        if path.startswith("/api/") and not path.startswith("/api/auth/"):
+            ws_param = request.query_params.get("workspace")
+            if ws_param and ws_param != ws.DEMO_ID:
+                try:
+                    auth_mod.require_workspace_role(request, ws_param, "viewer")
+                except HTTPException as exc:
+                    return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
+    return await call_next(request)
+
+
 @app.get("/api/workspaces")
-def list_workspaces() -> dict[str, Any]:
-    return {"items": ws.list_workspaces()}
+def list_workspaces(request: Request) -> dict[str, Any]:
+    items = ws.list_workspaces()
+    if auth_mod.auth_enabled():
+        user = auth_mod.optional_user(request)
+        if user is None:
+            return {"items": [w for w in items if w.get("id") == ws.DEMO_ID]}
+        allowed: list[dict[str, Any]] = []
+        for w in items:
+            if w.get("id") == ws.DEMO_ID:
+                allowed.append(w)
+                continue
+            try:
+                _, role = auth_mod.db.get_workspace_org_role(str(w.get("id")), user.id)
+                if role:
+                    allowed.append({**w, "role": role})
+            except auth_mod.db.DatabaseError:
+                continue
+        return {"items": allowed}
+    return {"items": items}
+
+
+def _upload_owner(user: auth_mod.AuthUser) -> str | None:
+    """Owner scope for staged uploads (unscoped in local mode for backwards compatibility)."""
+    return user.id if auth_mod.auth_enabled() and not user.is_local else None
+
+
+def _register_workspace_in_db(user: auth_mod.AuthUser, meta: dict[str, Any]) -> None:
+    """Attach a newly created workspace to the user's personal org (best effort, hosted modes)."""
+    if not auth_mod.auth_enabled() or user.is_local:
+        return
+    try:
+        org = auth_mod.db.ensure_personal_org(user.id, user.email)
+        auth_mod.db.register_workspace(
+            org_id=str(org["id"]),
+            workspace_id=str(meta["id"]),
+            name=str(meta.get("name") or "Workspace"),
+            kind=str(meta.get("kind") or "uploaded"),
+            created_by=user.id,
+            state=str(meta.get("state") or "queued"),
+            config_json=meta.get("config") or {},
+            mapping_json=meta.get("mapping") or {},
+            source_json=meta.get("source") or {},
+        )
+        auth_mod.db.log_audit_event(
+            org.get("id"), user.id, "workspace.create", "workspace", meta["id"],
+            {"name": meta.get("name"), "kind": meta.get("kind")},
+        )
+    except auth_mod.db.DatabaseError:
+        pass
 
 
 @app.post("/api/workspaces/uploads")
 async def upload_dataset(
+    request: Request,
     file: UploadFile = File(..., description="CSV, XLSX or XLS order export (max 100 MB, 2,000,000 rows, 80 columns)"),
     workspace_name: str | None = Form(default=None),
 ) -> dict[str, Any]:
-    return await upload_mod.save_upload(file, workspace_name)
+    user = auth_mod.require_editor(request)
+    return await upload_mod.save_upload(file, workspace_name, owner_id=_upload_owner(user))
 
 
 @app.get("/api/workspaces/uploads/{upload_id}")
-def get_upload(upload_id: str, sheet_name: str | None = Query(default=None)) -> dict[str, Any]:
-    return upload_mod.get_upload(upload_id, sheet_name)
+def get_upload(request: Request, upload_id: str, sheet_name: str | None = Query(default=None)) -> dict[str, Any]:
+    user = auth_mod.require_editor(request)
+    return upload_mod.get_upload(upload_id, sheet_name, owner_id=_upload_owner(user))
 
 
 @app.post("/api/workspaces/uploads/{upload_id}/preview")
-def preview_upload(upload_id: str, req: UploadPreviewRequest) -> dict[str, Any]:
-    return upload_mod.preview_upload(upload_id, req.mapping, req.config, req.date_format, req.sheet_name)
+def preview_upload(request: Request, upload_id: str, req: UploadPreviewRequest) -> dict[str, Any]:
+    user = auth_mod.require_editor(request)
+    return upload_mod.preview_upload(
+        upload_id, req.mapping, req.config, req.date_format, req.sheet_name, owner_id=_upload_owner(user),
+    )
 
 
 @app.post("/api/workspaces", status_code=201)
-def create_workspace(req: WorkspaceCreateRequest) -> dict[str, Any]:
+def create_workspace(request: Request, req: WorkspaceCreateRequest) -> dict[str, Any]:
+    user = auth_mod.require_editor(request)
     meta, job = upload_mod.create_workspace_from_upload(
         upload_id=req.upload_id, name=req.name, mapping=req.mapping, config_raw=req.config,
-        date_format=req.date_format, sheet_name=req.sheet_name,
+        date_format=req.date_format, sheet_name=req.sheet_name, owner_id=_upload_owner(user),
     )
+    _register_workspace_in_db(user, meta)
     return {"workspace": _detail(meta["id"]), "job_id": job["id"], "job": job_mod.public_job(job)}
 
 
@@ -635,20 +731,24 @@ def sample_detail(sample_id: str) -> dict[str, Any]:
 
 
 @app.post("/api/workspaces/samples/{sample_id}", status_code=201)
-def create_sample_workspace(sample_id: str) -> dict[str, Any]:
+def create_sample_workspace(request: Request, sample_id: str) -> dict[str, Any]:
+    user = auth_mod.require_editor(request)
     if seed_sample is None or sample_id not in {s["id"] for s in list_samples()}:
         raise ws.WorkspaceNotFound(f"Sample '{sample_id}' was not found.")
     meta, job = seed_sample(sample_id, enqueue=True)
+    _register_workspace_in_db(user, meta)
     return {"workspace": _detail(meta["id"]), "job_id": job["id"], "job": job_mod.public_job(job)}
 
 
 @app.get("/api/workspaces/{workspace_id}")
-def get_workspace(workspace_id: str) -> dict[str, Any]:
+def get_workspace(request: Request, workspace_id: str) -> dict[str, Any]:
+    auth_mod.require_workspace_role(request, workspace_id, "viewer")
     return _detail(workspace_id)
 
 
 @app.patch("/api/workspaces/{workspace_id}")
-def patch_workspace(workspace_id: str, req: WorkspacePatchRequest) -> dict[str, Any]:
+def patch_workspace(request: Request, workspace_id: str, req: WorkspacePatchRequest) -> dict[str, Any]:
+    user, _ = auth_mod.require_workspace_role(request, workspace_id, "editor")
     if workspace_id == ws.DEMO_ID:
         raise ws.WorkspaceReadonly("The built-in demo workspace is read-only.")
     with _START_LOCK:
@@ -678,11 +778,14 @@ def patch_workspace(workspace_id: str, req: WorkspacePatchRequest) -> dict[str, 
             meta["name"] = upload_mod.clean_workspace_name(req.name)
         ws.save_workspace(meta)
         ws.invalidate_cache(workspace_id)
+    changed = sorted(set(updates.keys()) | ({"name"} if req.name is not None else set()))
+    _audit_workspace(user, workspace_id, "workspace.update", {"fields": changed})
     return _detail(workspace_id)
 
 
 @app.delete("/api/workspaces/{workspace_id}", status_code=204)
-def delete_workspace(workspace_id: str) -> Response:
+def delete_workspace(request: Request, workspace_id: str) -> Response:
+    user, _ = auth_mod.require_workspace_role(request, workspace_id, "owner")
     if workspace_id == ws.DEMO_ID:
         raise ws.WorkspaceReadonly("The built-in demo workspace cannot be deleted.")
     with _START_LOCK:
@@ -693,11 +796,20 @@ def delete_workspace(workspace_id: str) -> Response:
                 workspace=workspace_id,
             )
         ws.delete_workspace_files(workspace_id)
+    if auth_mod.auth_enabled() and user is not None and not user.is_local:
+        try:
+            org_id, _ = auth_mod.db.get_workspace_org_role(workspace_id, user.id)
+            auth_mod.db.soft_delete_workspace(workspace_id)
+            if org_id:
+                auth_mod.db.log_audit_event(org_id, user.id, "workspace.delete", "workspace", workspace_id, {})
+        except auth_mod.db.DatabaseError:
+            pass
     return Response(status_code=204)
 
 
 @app.post("/api/workspaces/{workspace_id}/run")
-def run_workspace(workspace_id: str, req: RunWorkspaceRequest | None = Body(default=None)) -> dict[str, Any]:
+def run_workspace(request: Request, workspace_id: str, req: RunWorkspaceRequest | None = Body(default=None)) -> dict[str, Any]:
+    user, _ = auth_mod.require_workspace_role(request, workspace_id, "editor")
     if workspace_id == ws.DEMO_ID:
         raise ws.WorkspaceReadonly("The built-in demo workspace is read-only.")
     with _START_LOCK:
@@ -711,16 +823,19 @@ def run_workspace(workspace_id: str, req: RunWorkspaceRequest | None = Body(defa
             meta["config"] = ws.normalize_config(req.config, base=meta.get("config") or dict(ws.DEFAULT_CONFIG))
             ws.save_workspace(meta)
         job = _start_job_locked(workspace_id)
+    _audit_workspace(user, workspace_id, "workspace.run", {"job_id": job["id"], "version": job.get("version")})
     return {"job_id": job["id"], "job": job_mod.public_job(job), "workspace": _detail(workspace_id)}
 
 
 @app.get("/api/workspaces/{workspace_id}/jobs")
-def workspace_jobs(workspace_id: str, limit: int = Query(default=10, ge=1, le=50)) -> dict[str, Any]:
+def workspace_jobs(request: Request, workspace_id: str, limit: int = Query(default=10, ge=1, le=50)) -> dict[str, Any]:
+    auth_mod.require_workspace_role(request, workspace_id, "viewer")
     return {"items": job_mod.list_jobs(workspace_id, limit=limit)}
 
 
 @app.get("/api/workspaces/{workspace_id}/jobs/{job_id}")
-def workspace_job_detail(workspace_id: str, job_id: str) -> dict[str, Any]:
+def workspace_job_detail(request: Request, workspace_id: str, job_id: str) -> dict[str, Any]:
+    auth_mod.require_workspace_role(request, workspace_id, "viewer")
     ws.load_workspace(workspace_id)  # 404 if unknown
     return job_mod.public_job(job_mod.read_job(workspace_id, job_id))
 
@@ -763,7 +878,8 @@ def _scenario_csv(ctx: ws.WorkspaceVersion, kind: str, inputs: dict[str, Any]) -
 
 
 @app.post("/api/workspaces/{workspace_id}/exports/scenario")
-def export_scenario_post(workspace_id: str, req: ScenarioExportRequest) -> Response:
+def export_scenario_post(request: Request, workspace_id: str, req: ScenarioExportRequest) -> Response:
+    auth_mod.require_workspace_role(request, workspace_id, "viewer")
     ctx = ws.require_module(workspace_id, "elasticity" if req.type == "pricing" else "churn_clv")
     if req.type == "targeting" and not _avail(ctx, "segments"):
         raise ws.ModuleUnavailable(
@@ -777,6 +893,7 @@ def export_scenario_post(workspace_id: str, req: ScenarioExportRequest) -> Respo
 
 @app.get("/api/workspaces/{workspace_id}/exports/{filename}")
 def export_workspace(
+    request: Request,
     workspace_id: str,
     filename: str,
     series: str | None = Query(default=None, description="Forecast export: limit to one series"),
@@ -792,10 +909,10 @@ def export_workspace(
     type: Literal["pricing", "targeting"] = Query(default="pricing", description="Scenario export: pricing or targeting"),
     inputs: str | None = Query(default=None, description="Scenario export: JSON-encoded request body"),
 ) -> Response:
+    auth_mod.require_workspace_role(request, workspace_id, "viewer")
     kind = filename.lower()
     if kind.endswith(".csv"):
         kind = kind[:-4]
-    monkey = None  # noqa: F841 - placeholder to keep the branch below explicit
     if kind not in ("forecast", "segments", "customers", "targets", "scenario"):
         raise HTTPException(status_code=404, detail=f"Unknown export '{filename}'. Use forecast.csv, segments.csv, customers.csv, targets.csv or scenario.csv.")
     slug = export_mod.slugify(str((ws.load_workspace(workspace_id)).get("name") or workspace_id))
@@ -845,7 +962,8 @@ def export_workspace(
 
 
 @app.get("/api/workspaces/{workspace_id}/report.pdf")
-def workspace_report(workspace_id: str, download: bool = Query(default=True)) -> Response:
+def workspace_report(request: Request, workspace_id: str, download: bool = Query(default=True)) -> Response:
+    auth_mod.require_workspace_role(request, workspace_id, "viewer")
     ctx = ws.resolve_version(workspace_id)
     meta = ctx.meta
     payload, media, ext = export_mod.report_bytes(ctx, meta)
@@ -871,26 +989,127 @@ class AssistantChatRequest(BaseModel):
     workspace: str = Field(default="demo", max_length=64)
 
 
+class AuthCredentialsRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    password: str = Field(min_length=6, max_length=256)
+    display_name: str | None = Field(default=None, max_length=120)
+
+
+def _user_json(user: auth_mod.AuthUser) -> dict[str, Any]:
+    return {"id": user.id, "email": user.email, "role": user.role, "is_local": user.is_local}
+
+
+def _set_auth_cookie(response: Response, token: str, max_age: int = 3600) -> None:
+    secure = auth_mod.auth_enabled() and (os.environ.get("RP_INSECURE_COOKIES") != "1")
+    response.set_cookie(
+        key=auth_mod.AUTH_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        secure=secure,
+        max_age=max_age,
+        path="/",
+    )
+
+
+@app.post("/api/auth/login")
+def auth_login(req: AuthCredentialsRequest, response: Response) -> dict[str, Any]:
+    if not auth_mod.auth_enabled():
+        return {"mode": "local", "authenticated": True, "user": _user_json(auth_mod.LOCAL_USER)}
+    data = auth_mod.supabase_auth_request(
+        "POST", "token?grant_type=password", body={"email": req.email.strip(), "password": req.password},
+    )
+    tok = str(data.get("access_token") or "")
+    user = data.get("user") or {}
+    if tok:
+        _set_auth_cookie(response, tok, int(data.get("expires_in") or 3600))
+    uid = str(user.get("id") or "")
+    if uid:
+        try:
+            auth_mod.db.ensure_personal_org(uid, user.get("email"))
+        except auth_mod.db.DatabaseError:
+            pass
+    return {
+        "mode": auth_mod.auth_mode(),
+        "authenticated": bool(tok),
+        "user": {"id": uid, "email": user.get("email"), "role": str(user.get("role") or "authenticated"), "is_local": False},
+    }
+
+
+@app.post("/api/auth/signup")
+def auth_signup(req: AuthCredentialsRequest, response: Response) -> dict[str, Any]:
+    if not auth_mod.auth_enabled():
+        return {"mode": "local", "authenticated": True, "user": _user_json(auth_mod.LOCAL_USER)}
+    payload: dict[str, Any] = {"email": req.email.strip(), "password": req.password}
+    if req.display_name:
+        payload["data"] = {"display_name": req.display_name.strip()}
+    data = auth_mod.supabase_auth_request("POST", "signup", body=payload)
+    tok = str(data.get("access_token") or "")
+    user = data.get("user") or data
+    if tok:
+        _set_auth_cookie(response, tok, int(data.get("expires_in") or 3600))
+    uid = str(user.get("id") or "")
+    if uid and tok:
+        try:
+            auth_mod.db.ensure_personal_org(uid, user.get("email"))
+        except auth_mod.db.DatabaseError:
+            pass
+    return {
+        "mode": auth_mod.auth_mode(),
+        "authenticated": bool(tok),
+        "email_confirmation_required": not bool(tok),
+        "user": {"id": uid, "email": user.get("email"), "role": str(user.get("role") or "authenticated"), "is_local": False} if uid else None,
+    }
+
+
+@app.post("/api/auth/logout")
+def auth_logout(request: Request, response: Response) -> dict[str, Any]:
+    tok = auth_mod._extract_bearer(request)
+    if auth_mod.auth_enabled() and tok:
+        try:
+            auth_mod.supabase_auth_request("POST", "logout", bearer=tok)
+        except HTTPException:
+            pass
+        auth_mod.clear_token_cache()
+    response.delete_cookie(key=auth_mod.AUTH_COOKIE_NAME, path="/")
+    return {"ok": True}
+
+
+@app.get("/api/orgs")
+def list_orgs(request: Request) -> dict[str, Any]:
+    user = auth_mod.require_user(request)
+    if user.is_local or not auth_mod.auth_enabled():
+        return {"items": [{"id": "local", "name": "Local Workspace", "slug": "local", "role": "owner"}]}
+    try:
+        return {"items": auth_mod.db.list_user_orgs(user.id)}
+    except auth_mod.db.DatabaseError:
+        raise HTTPException(status_code=503, detail="Organisation store is unavailable.") from None
+
+
 @app.get("/api/auth/me")
 def auth_me(request: Request) -> dict[str, Any]:
     user = auth_mod.optional_user(request)
     return {
         "mode": auth_mod.auth_mode(),
         "authenticated": user is not None,
-        "user": (
-            {"id": user.id, "email": user.email, "role": user.role, "is_local": user.is_local}
-            if user is not None
-            else None
-        ),
+        "user": _user_json(user) if user is not None else None,
     }
 
 
 @app.get("/api/assistant/status")
 def assistant_status_endpoint(
+    request: Request,
     workspace: str | None = Query(default=None, description="Optional workspace id for module-aware messaging"),
 ) -> dict[str, Any]:
     out = assistant_status()
+    if auth_mod.auth_enabled():
+        # Public-hosting hardening: never expose local paths, provider or model name.
+        out = {
+            "configured": bool(out.get("configured")),
+            "reason": out.get("reason"),
+        }
     if workspace is not None:
+        auth_mod.require_workspace_role(request, workspace, "viewer")
         meta = ws.load_workspace(workspace)
         out["workspace"] = {
             "id": meta["id"], "name": meta.get("name"), "state": meta.get("state"),
@@ -900,7 +1119,8 @@ def assistant_status_endpoint(
 
 
 @app.post("/api/assistant/chat")
-def assistant_chat_endpoint(req: AssistantChatRequest) -> dict[str, Any]:
+def assistant_chat_endpoint(request: Request, req: AssistantChatRequest) -> dict[str, Any]:
+    auth_mod.require_workspace_role(request, req.workspace, "viewer")
     try:
         return assistant_chat([m.model_dump() for m in req.messages], req.page, workspace=req.workspace)
     except AssistantError as exc:

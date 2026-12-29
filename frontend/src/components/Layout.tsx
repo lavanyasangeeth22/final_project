@@ -20,12 +20,14 @@ import {
   X,
 } from "lucide-react";
 import Assistant from "./Assistant";
+import AccountMenu from "./AccountMenu";
 import WorkspaceSwitcher, { stateLabel, stateTone } from "./WorkspaceSwitcher";
 import UploadWizard from "./UploadWizard";
 import SettingsModal from "./SettingsModal";
 import JobProgress from "./JobProgress";
 import { ModuleUnavailableCard, ErrorBlock, LoadingBlock } from "./ui";
 import { downloadFile, ApiError } from "../api";
+import { useAuth } from "../auth";
 import { useWorkspace, versionKeyOf } from "../workspace";
 import { monthYearLabel, num } from "../format";
 import type { ModuleKey } from "../types";
@@ -46,7 +48,7 @@ const NAV: {
   { to: "/insights", label: "Model Insights", short: "Insights", icon: BrainCircuit, module: "insights" },
 ];
 
-function BrandMark() {
+export function BrandMark() {
   return (
     <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <defs>
@@ -65,6 +67,7 @@ function BrandMark() {
 export default function Layout() {
   const loc = useLocation();
   const ws = useWorkspace();
+  const auth = useAuth();
   const [open, setOpen] = useState(false);
   const [retrying, setRetrying] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
@@ -159,7 +162,7 @@ export default function Layout() {
   };
 
   const retry = async () => {
-    if (retrying || !ws.activeId) return;
+    if (retrying || !ws.activeId || !ws.canEditActive) return;
     setRetrying(true);
     setActionError(null);
     try {
@@ -333,6 +336,7 @@ export default function Layout() {
                 <NavLink to="/insights" className="round-btn" aria-label="Model notes & methods" title="Model notes & methods">
                   <Sparkles size={17} strokeWidth={1.9} />
                 </NavLink>
+                <AccountMenu />
               </div>
             </header>
 
@@ -346,6 +350,19 @@ export default function Layout() {
                   <span className="orb-core" />
                 </div>
               </div>
+
+              {auth.demoPreview && (
+                <div className="notice-banner demo-preview-banner" role="status">
+                  <Info size={15} aria-hidden="true" />
+                  <span>
+                    <strong>You&rsquo;re exploring the public demo.</strong> Sign in to open your organisation&rsquo;s private
+                    workspaces and data.
+                  </span>
+                  <button type="button" className="btn btn-sm btn-accent" onClick={auth.exitDemoPreview}>
+                    Sign in
+                  </button>
+                </div>
+              )}
 
               {ws.notice && (
                 <div className="notice-banner" role="status">
@@ -364,9 +381,13 @@ export default function Layout() {
                     <strong>Settings changed since the last run.</strong> Results below are from the previous version — rerun the
                     analysis to apply your new settings.
                   </span>
-                  <button type="button" className="btn btn-sm" onClick={retry} disabled={retrying || jobRunning}>
-                    <RefreshCw size={13} className={retrying ? "spin" : ""} /> {retrying ? "Queuing…" : "Rerun analysis"}
-                  </button>
+                  {ws.canEditActive ? (
+                    <button type="button" className="btn btn-sm" onClick={retry} disabled={retrying || jobRunning}>
+                      <RefreshCw size={13} className={retrying ? "spin" : ""} /> {retrying ? "Queuing…" : "Rerun analysis"}
+                    </button>
+                  ) : (
+                    <span className="banner-role-note">Read-only access — ask an editor to rerun.</span>
+                  )}
                 </div>
               )}
 
@@ -377,9 +398,13 @@ export default function Layout() {
                     <strong>The last rerun failed{detail?.last_error ? `: ${detail.last_error}` : "."}</strong> The previous ready
                     version is still shown below.
                   </span>
-                  <button type="button" className="btn btn-sm" onClick={retry} disabled={retrying || jobRunning}>
-                    <RefreshCw size={13} className={retrying ? "spin" : ""} /> {retrying ? "Queuing…" : "Retry analysis"}
-                  </button>
+                  {ws.canEditActive ? (
+                    <button type="button" className="btn btn-sm" onClick={retry} disabled={retrying || jobRunning}>
+                      <RefreshCw size={13} className={retrying ? "spin" : ""} /> {retrying ? "Queuing…" : "Retry analysis"}
+                    </button>
+                  ) : (
+                    <span className="banner-role-note">Read-only access — ask an editor to retry.</span>
+                  )}
                 </div>
               )}
 

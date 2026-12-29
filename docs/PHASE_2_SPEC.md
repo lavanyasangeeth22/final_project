@@ -1,14 +1,17 @@
 # Phase 2 Specification — Accounts, Collaboration, Connectors & Public Hosting
 
-> **Status: M1 IN PROGRESS (Vercel + Supabase + GitHub Actions locked).** RetailPulse Phase 1
-> (`0d6e7d5`, polished at `b53af2d`) ships local-only multi-workspace analytics. Phase 2 targets a
-> **$0/month free-tier stack** using **Vercel Hobby** (React SPA + slim Python FastAPI API),
-> **Supabase Free** (Auth + Postgres + Storage), and **GitHub Actions** (heavy ML training jobs).
+> **Status: M1 DONE · M2 DONE (Supabase Auth proxy, organisations, RBAC & role-gated UI).**
+> RetailPulse Phase 1 (`0d6e7d5`, polished at `b53af2d`, CI added) ships local-only multi-workspace
+> analytics. Phase 2 targets a **$0/month free-tier stack** using **Vercel Hobby** (React SPA + slim
+> Python FastAPI API), **Supabase Free** (Auth + Postgres + Storage), and **GitHub Actions** (heavy
+> ML training jobs). M1 delivered the schema/RLS migration, storage adapter, Vercel config and ML
+> worker workflow; M2 adds server-side RBAC, auth/org endpoints, the sign-in/account UI and the
+> mocked-Supabase auth & RBAC test matrix. M3–M7 remain.
 
 | | |
 | --- | --- |
-| **Last updated** | 2026-12-28 |
-| **Code baseline** | `main` at `b53af2d` (Phase 1 + polish + GitHub Actions CI) |
+| **Last updated** | 2026-12-29 |
+| **Code baseline** | `main` at `fa3eda7` (Phase 2 M1) + Phase 2 M2 (auth, orgs & RBAC) |
 | **Hosting target** | **$0/month free stack:** Vercel Hobby + Supabase Free + GitHub Actions |
 | **Depends on** | [Phase 1 Spec](PHASE_1_SPEC.md) · [Handbook](PROJECT_HANDBOOK.md) · [Runbook](RUNBOOK.md) · [Status](STATUS.md) |
 | **Primary outcome** | RetailPulse becomes safe to host online for free for multiple users/teams: Supabase Auth + Postgres RLS, read-only share links, white-label PDF reports, scheduled data connectors, workspace-level AI config/streaming, durable free-tier ML jobs, and production deployment hardening — while preserving local single-user dev mode and the read-only `demo` workspace |
@@ -83,14 +86,37 @@ isolation proven by automated tests.
 
 ## 3. Security boundary & deployment modes
 
-| Mode | Intended use | Auth | Bind / CORS | `/docs` & `/api/assistant/status` |
-| --- | --- | --- | --- | --- |
-| `RP_AUTH_MODE=local` | Single-user local laptop / CI smoke | Disabled (synthetic local owner) | Refuses non-loopback unless `RP_ALLOW_UNSAFE_LOCAL=1` | Enabled (local) |
-| `RP_AUTH_MODE=required` | Any shared server, staging, or public host | Mandatory on all private routes | Explicit `RP_ALLOWED_ORIGINS` list; no `*` | `/docs` off (or admin-only); status never returns filesystem paths or provider/model |
+M2 implementation uses Supabase Auth for credentials and sessions (no custom password hashes or
+`RP_SESSION_SECRET` / `DATABASE_URL` are stored by the app); the backend verifies each access token
+server-side and uses the service-role key only for PostgREST RBAC/audit lookups.
 
-**Startup fail-fast checks in `required` mode:** refuse to start if `RP_SESSION_SECRET`,
-`RP_ENCRYPTION_KEY`, `DATABASE_URL`, or `RP_ALLOWED_ORIGINS` is missing/weak, or if cookie
-`Secure` flag is disabled without explicit local-TLS override.
+| Mode | Intended use | Auth | CORS / cookies | `/docs` & `/api/assistant/status` |
+| --- | --- | --- | --- | --- |
+| `RP_AUTH_MODE=local` (default) | Single-user local laptop, dev, CI smoke, demos | Disabled — every request is the synthetic local owner (`local-owner`); `/api/auth/*` return that identity without calling Supabase | Phase 1 behaviour: CORS `*`, no cookie needed. Intended for loopback only (not enforced by the app — never expose publicly) | Enabled locally; assistant status keeps local diagnostics |
+| `RP_AUTH_MODE=supabase` | Hosted / staging / public deployments backed by Supabase | Mandatory on every private route. Access token read from `Authorization: Bearer …` or the `HttpOnly` `sb-access-token` cookie and verified via `GET {SUPABASE_URL}/auth/v1/user` (60 s in-process TTL cache, cleared on logout) | `RP_ALLOWED_ORIGINS` comma-separated allow-list; empty list = same-origin only. Credentials allowed only when the list is explicit (never with `*`). Login cookie: `HttpOnly`, `SameSite=Lax`, `Path=/`, `Secure` unless `RP_INSECURE_COOKIES=1` (local HTTPS tunneling only) | `/docs`, `/redoc`, `/openapi.json`, `/docs/oauth2-redirect` return **404**; assistant status returns only `configured` + `reason` (no provider, model, or config paths) |
+| `RP_AUTH_MODE=required` | Alias of `supabase` for shared / hosted deployments | Identical request behaviour to `supabase` | Identical to `supabase` | Identical to `supabase` |
+
+**Startup fail-fast (`validate_auth_config`):** `supabase` refuses to start unless `SUPABASE_URL`
+and `SUPABASE_ANON_KEY` are set; `required` additionally requires `SUPABASE_SERVICE_ROLE_KEY` (used
+for PostgREST RBAC + audit writes); any other value raises `RuntimeError`. `local` needs no
+Supabase variables.
+
+**Authorisation outcomes (hosted modes, private workspaces):**
+
+| Situation | Response |
+| --- | --- |
+| Missing or invalid/expired token | `401` (`Sign in required.` / `Invalid or expired session token.`) |
+| Unknown workspace **or** workspace in another organisation | `404` `Workspace not found.` (no existence leak) |
+| Authenticated member below the required role | `403` naming the required role and the caller's role |
+| Supabase PostgREST unreachable / failing | `503` `Workspace authorization store is unavailable.` (or `Organisation store is unavailable.`) |
+| Built-in `demo` workspace, read endpoints | Public (`anonymous`, `viewer`); mutating verbs return `403` |
+| `/api/auth/*` | Always reachable (exempt from the `?workspace=` middleware guard) |
+| Uploads, sample workspaces, workspace creation | `require_editor`: authenticated user with `editor`+ in at least one organisation (a personal org is bootstrapped on first login/signup) |
+
+The middleware additionally applies the viewer check to any non-`/api/auth/` request carrying a
+private `?workspace=` query parameter, so query-scoped analytics/simulator routes are guarded even
+when they do not declare their own role dependency. Every path-scoped `/api/workspaces/{id}…` route
+calls `require_workspace_role` explicitly.
 
 ---
 
@@ -113,6 +139,13 @@ isolation proven by automated tests.
 
 *\*Share links never expose raw customer-level CSVs (`customers.csv`, `targets.csv`) unless an org
 admin explicitly enables customer-level sharing.*
+
+**Enforced today (M2):** read endpoints and exports = `viewer`+ (public for `demo`); workspace
+settings (`PATCH /api/workspaces/{id}`), rerun (`POST …/run`), uploads, sample creation and new
+workspaces = `editor`+; delete workspace = `owner` only. Connectors, share links, workspace AI
+config, invitations/member management and ownership transfer are listed for M4–M7 and are not yet
+exposed as endpoints. The frontend mirrors these rules for UX (read-only notices, disabled
+controls, owner-only danger zone) while the backend remains the source of truth.
 
 ---
 
@@ -228,8 +261,8 @@ auth + RBAC (or valid share token for read-only routes).
 
 | Group | Endpoints (representative) |
 | --- | --- |
-| Auth | `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/forgot-password`, `POST /api/auth/reset-password`, optional `GET /api/auth/oidc/{provider}` |
-| Orgs & members | `GET/POST /api/orgs`, `PATCH /api/orgs/{org_id}`, `GET/PATCH /api/orgs/{org_id}/branding`, `GET /api/orgs/{org_id}/members`, `POST /api/orgs/{org_id}/invites`, `POST /api/invites/accept`, `PATCH/DELETE /api/orgs/{org_id}/members/{user_id}` |
+| Auth | **Implemented (M2):** `POST /api/auth/login`, `POST /api/auth/signup`, `POST /api/auth/logout`, `GET /api/auth/me` (thin proxies to Supabase Auth `/auth/v1/token`, `/auth/v1/signup`, `/auth/v1/logout`, `/auth/v1/user`; session cookie `sb-access-token`). Planned: `POST /api/auth/forgot-password`, `POST /api/auth/reset-password`, optional `GET /api/auth/oidc/{provider}` |
+| Orgs & members | **Implemented (M2):** `GET /api/orgs` (the caller's organisations with role). Planned: `POST /api/orgs`, `PATCH /api/orgs/{org_id}`, `GET/PATCH /api/orgs/{org_id}/branding`, `GET /api/orgs/{org_id}/members`, `POST /api/orgs/{org_id}/invites`, `POST /api/invites/accept`, `PATCH/DELETE /api/orgs/{org_id}/members/{user_id}` |
 | Share links | `GET/POST /api/workspaces/{id}/shares`, `DELETE /api/workspaces/{id}/shares/{share_id}`, `GET /api/share/{token}/bootstrap`, `POST /api/share/{token}/unlock` |
 | Connectors | `GET/POST /api/workspaces/{id}/connectors`, `POST /api/workspaces/{id}/connectors/test`, `PATCH/DELETE /api/workspaces/{id}/connectors/{cid}`, `POST /api/workspaces/{id}/connectors/{cid}/sync`, `GET /api/workspaces/{id}/connectors/{cid}/runs` |
 | Jobs | Existing `GET /api/workspaces/{id}/jobs[/{job_id}]` + `POST /api/workspaces/{id}/jobs/{job_id}/cancel` |
@@ -263,7 +296,13 @@ auth + RBAC (or valid share token for read-only routes).
 
 - **Auth & RBAC matrix tests:** automated test iterating every endpoint × (`anonymous`, `viewer`,
   `editor`, `admin`, `owner`, `other-org user`, `revoked session`) proving zero cross-tenant reads
-  or writes.
+  or writes. **Implemented (M2):** `backend/tests/test_phase2_m2.py` runs this matrix against an
+  in-memory fake Supabase (Auth + PostgREST) — every read route and export for each member role,
+  anonymous 401s, cross-tenant 404s, role thresholds for patch/run/delete/upload, owner-scoped
+  staged uploads (viewer 403, other-editor 404, failed attempts leave the file intact), demo
+  public-readonly, DB-unavailable 503s, docs/assistant-status redaction, session revocation via
+  logout + token-cache flush, and `required` alias behaviour. Browser QA covered sign-in/sign-up,
+  demo preview, role-gated controls and owner deletion against a local fake Supabase stack.
 - **Share-link tests:** token hashing, expiry, immediate revocation, passcode brute-force rate limit,
   blocked customer-PII endpoints/CSVs when `allow_customer_data=false`.
 - **Storage & job tests:** worker retry/backoff, cancellation, duplicate-run rejection, atomic
@@ -284,8 +323,8 @@ auth + RBAC (or valid share token for read-only routes).
 | Milestone | Scope | Exit criteria |
 | --- | --- | --- |
 | **M0 — Lock decisions** | Resolve §11 (D1–D8); choose auth, DB, queue, storage, and connector scope | Decisions signed off in this doc |
-| **M1 — DB, migrations & storage adapter** | SQLAlchemy + Alembic schema; local/S3 storage interface; migrate workspace metadata without breaking `local` mode | Migrations clean; Phase 1 tests pass against DB-backed store |
-| **M2 — Auth, orgs & RBAC** | Sessions, Argon2id/OIDC, orgs, invites, permissions middleware, audit log, `required` mode fail-fast | Full role × endpoint matrix passes; `local` mode & demo intact |
+| **M1 — DB, migrations & storage adapter** ✅ | Supabase Postgres + RLS migration (`supabase/migrations/0001_phase2_schema.sql`), zero-SDK local/Supabase storage adapter, Vercel config, ML worker workflow | Shipped in `fa3eda7`: schema applies cleanly, storage tests pass, `local` mode intact |
+| **M2 — Auth, orgs & RBAC** ✅ | Supabase Auth proxy (`login`/`signup`/`logout`/`me`) + `HttpOnly` session cookie, org listing & personal-org bootstrap, PostgREST RBAC helpers, `require_editor` / `require_workspace_role` / middleware guard, workspace registration + audit events, CORS allow-list, docs & assistant-status hardening, role-gated frontend (auth screen, account menu, workspace switcher, settings) | Shipped: full role × endpoint matrix passes with mocked Supabase (`test_phase2_m2.py`); `local` mode, demo and Phase 1 suites intact. Invitations, member management, org settings and ownership transfer are deferred to later milestones |
 | **M3 — Durable worker & containers** | Queue + worker container, retries/cancel, `Dockerfile` + `docker-compose.yml`, `/healthz` + `/readyz` | Compose stack boots end-to-end; killing worker mid-job recovers cleanly |
 | **M4 — Share links & white-label PDF** | `/s/<token>` read-only shell, revocation/expiry/passcode, org/workspace branding + logo upload in ReportLab | Share-link security tests pass; branded PDF verified visually |
 | **M5 — Connectors (S3 CSV + Shopify)** | Adapter interface, encrypted creds, cursor sync, cron scheduler, run history UI | Mocked + sandbox sync runs idempotently; failed sync keeps previous version |

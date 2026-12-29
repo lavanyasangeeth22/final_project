@@ -11,8 +11,9 @@ React (Vite + TypeScript + Recharts) dashboard.
 > [Project Handbook](docs/PROJECT_HANDBOOK.md) covers requirements, setup, architecture, configuration,
 > data, models, API, frontend, QA, security and maintenance. The [Status & Roadmap](docs/STATUS.md)
 > tracks what is done and what is next, the [Runbook](docs/RUNBOOK.md) covers operations and
-> troubleshooting, and the [Phase 1 Specification](docs/PHASE_1_SPEC.md) documents the
-> bring-your-own-data upgrade (implemented in v1.1 working tree; pending release commit).
+> troubleshooting, the [Phase 1 Specification](docs/PHASE_1_SPEC.md) documents the shipped
+> bring-your-own-data upgrade, and the [Phase 2 Specification](docs/PHASE_2_SPEC.md) covers the
+> hosted stack (M1-M2 shipped: schema/RLS, storage adapter, auth, organisations and RBAC).
 
 ---
 
@@ -89,6 +90,15 @@ background pipeline execution with live stage progress. Unsupported modules degr
 plain-language explanations, every analytics/simulator/explorer endpoint accepts `?workspace=<id>`,
 results export to CSV or a ReportLab management PDF, and Pulse AI stays scoped strictly to the
 active workspace.
+
+**Hosted auth, organisations & RBAC (Phase 2 M2):** `RP_AUTH_MODE=local` remains the default with no
+account UI and the synthetic local owner. Setting `RP_AUTH_MODE=supabase` (or `required`) turns on
+Supabase Auth through `/api/auth/login|signup|logout|me` with an `HttpOnly` session cookie, a
+sign-in/create-account screen with a read-only demo preview, an account menu listing organisations
+and roles, and backend-enforced role checks (`viewer < editor < admin < owner`) on every private
+workspace route. The bundled `demo` stays publicly readable and immutable; other-organisation
+workspaces return 404. Invitations, share links, connectors and durable containers are later
+milestones - see [docs/PHASE_2_SPEC.md](docs/PHASE_2_SPEC.md).
 
 | Workspace switcher | Upload & column mapping |
 | --- | --- |
@@ -395,7 +405,9 @@ Project_retailpulse/
 │  ├─ requirements.txt
 │  ├─ smoke_test.py                              24 API checks
 │  ├─ app/
-│  │  ├─ main.py                                 FastAPI app + endpoints + SPA serving
+│  │  ├─ main.py                                 FastAPI app + endpoints + auth/RBAC + SPA serving
+│  │  ├─ auth.py                                 local default owner + Supabase token verification / role gates
+│  │  ├─ db.py                                   zero-SDK PostgREST org/workspace/audit helpers
 │  │  ├─ assistant.py                            Pulse AI: .env config, provider adapters, grounded context
 │  │  └─ simulator.py                            pricing + targeting simulation math
 │  ├─ pipeline/
@@ -427,6 +439,11 @@ Project_retailpulse/
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
 | GET | `/api/health` | Status + artifact presence |
+| POST | `/api/auth/login` | Sign in via Supabase Auth (hosted modes) and set the `sb-access-token` cookie; local mode returns the synthetic owner |
+| POST | `/api/auth/signup` | Create a Supabase Auth account, bootstrap a personal organisation and start a session (hosted modes) |
+| POST | `/api/auth/logout` | Clear the session cookie and token cache |
+| GET | `/api/auth/me` | Current identity/mode (`local` synthetic owner, or the Supabase user) |
+| GET | `/api/orgs` | List the caller's organisations with their role (hosted modes; `local` returns the local org) |
 | GET | `/api/overview` | KPIs, monthly/weekly series, categories, countries, weekdays, hours, top products |
 | GET | `/api/forecast?series=Total` | Forecast artifact, optionally filtered to one series |
 | GET | `/api/segments` | K-Means segmentation (profiles + scatter points) |
@@ -458,15 +475,22 @@ Project_retailpulse/
 ## 6. QA and verification
 
 - **Automated backend tests:** `pytest backend/tests -q` (with `backend/requirements-dev.txt`) —
-  **79 passed, 0 failed** covering normalization, config/thresholds, pipeline preparation, synthetic
-  samples, workspace CRUD/isolation, exports, and demo parity.
+  **125 passed, 0 failed**: 79 Phase 1 tests (normalization, config/thresholds, pipeline preparation,
+  synthetic samples, workspace CRUD/isolation, exports, demo parity), 6 Phase 2 M1 storage/worker
+  tests, and 40 Phase 2 M2 mocked-Supabase auth/RBAC matrix tests (every read route for each role,
+  anonymous 401s, cross-tenant 404s, role thresholds, owner-scoped staged uploads, demo
+  public-readonly, DB 503s, docs/status redaction, session revocation, `required` alias).
 - **API smoke test:** `backend/smoke_test.py` — **24/24 checks pass** (all demo endpoints, invalid
   inputs return 400, missing customer 404, pricing discounts reduce profit at 35% margin, optimizer
   uplift positive, price increases handled, targeting math consistent, unknown categories/segments rejected).
-- **Frontend build:** `tsc -b && vite build` passes with no type errors (`index-CtxOsy1f.css` 90.26 kB,
-  `index-BQo1xqrj.js` 878.70 kB).
+- **Frontend build:** `tsc -b && vite build` passes with no type errors (`index-CBXe-WLO.css` 99.80 kB,
+  `index-pwvwQMJq.js` 898.68 kB; gzip JS ~243 kB).
 - **Browser QA:** every page verified in headless Chromium at 1440×1000, 1280×720, 1024×900,
   768×1000 and 390×844 — **zero console errors**, no horizontal page overflow, no clipped topbar tabs.
+- **Phase 2 M2 browser QA:** local mode (`1440×1000`, `390×844`) unchanged with no account UI; hosted
+  mode against a local fake Supabase stack verified sign-in error, sign-up -> personal org, read-only
+  demo preview, viewer/editor/admin/owner gating, account menu, owner-only workspace deletion,
+  hosted sample creation and mobile layout with zero console errors and zero overflow.
 - **Recent QA fix:** hiding `.range-pill` at `≤1560px`, hiding `.live-pill` at `≤1360px`, tightening
   `.top-tab` padding at `≤1560px`, and shortening the `ready_with_warnings` topbar pill to
   `Some modules limited` resolved desktop tab clipping after adding the workspace switcher and `Report` button.
@@ -519,6 +543,11 @@ Project_retailpulse/
   dashboard, but a model can still misread or omit details, and hand calculations for hypothetical
   price or campaign scenarios are estimates. Treat replies as decision support and check the source
   page before acting.
+- **Hosted auth/RBAC is staging-ready code, not a live service.** Supabase Auth verification, org
+  roles and audit hooks were tested against in-memory mocks and a local fake Supabase/PostgREST
+  stack, not a real Supabase project; RLS policies have not run on live Postgres, workspace files
+  still live on the API host's local disk, and invitations/member management/share links/connectors
+  are not built yet. `RP_AUTH_MODE=local` has no auth and must not be exposed publicly.
 - **GDPR/ethics:** customer IDs are anonymised integers from the public dataset; no personal data is used.
 
 ---

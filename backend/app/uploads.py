@@ -129,7 +129,7 @@ def delete_staging(upload_id: str) -> None:
 # ---------------------------------------------------------------------------
 # Upload intake
 # ---------------------------------------------------------------------------
-async def save_upload(upload, workspace_name: str | None = None) -> dict[str, Any]:
+async def save_upload(upload, workspace_name: str | None = None, owner_id: str | None = None) -> dict[str, Any]:
     """Stream an UploadFile into staging with size/extension checks and introspect it."""
     if upload is None or not getattr(upload, "filename", None):
         raise UploadFormatError("Choose a CSV, XLSX or XLS file to upload.")
@@ -165,6 +165,7 @@ async def save_upload(upload, workspace_name: str | None = None) -> dict[str, An
         info = introspect(df, file_meta)
         meta = {
             "upload_id": upload_id,
+            "owner_id": owner_id,
             "filename": fname,
             "ext": ext,
             "size_bytes": total,
@@ -214,10 +215,17 @@ def _public_introspection(meta: dict[str, Any], info: dict[str, Any]) -> dict[st
     }
 
 
-def get_upload(upload_id: str, sheet_name: str | None = None) -> dict[str, Any]:
+def _check_upload_owner(meta: dict[str, Any], owner_id: str | None) -> None:
+    """Hide another user's staged upload in hosted modes (same 404 as a missing upload)."""
+    if owner_id is not None and meta.get("owner_id") != owner_id:
+        raise ws.WorkspaceNotFound("Upload not found or expired. Upload the file again.")
+
+
+def get_upload(upload_id: str, sheet_name: str | None = None, owner_id: str | None = None) -> dict[str, Any]:
     """Re-introspect a staged upload (optionally a different sheet)."""
     sdir = _purge_if_expired(upload_id)
     meta = ws.read_json(sdir / "meta.json")
+    _check_upload_owner(meta, owner_id)
     if sheet_name and sheet_name != meta.get("selected_sheet"):
         dest = sdir / f"original{meta['ext']}"
         if meta["ext"] not in (".xlsx", ".xls"):
@@ -244,9 +252,12 @@ def _read_info_from_meta(meta: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Normalization + preview
 # ---------------------------------------------------------------------------
-def _read_staged_raw(upload_id: str, sheet_name: str | None = None) -> tuple[pd.DataFrame, dict[str, Any], dict[str, Any]]:
+def _read_staged_raw(
+    upload_id: str, sheet_name: str | None = None, owner_id: str | None = None,
+) -> tuple[pd.DataFrame, dict[str, Any], dict[str, Any]]:
     sdir = _purge_if_expired(upload_id)
     meta = ws.read_json(sdir / "meta.json")
+    _check_upload_owner(meta, owner_id)
     dest = sdir / f"original{meta['ext']}"
     if not dest.is_file():
         raise ws.WorkspaceNotFound("Upload not found or expired. Upload the file again.")
@@ -266,9 +277,10 @@ def _preview_cfg(meta: dict[str, Any], config: dict[str, Any], cleaned_mapping: 
 
 def preview_upload(
     upload_id: str, mapping: Any, config_raw: Any = None, date_format: str = "auto", sheet_name: str | None = None,
+    owner_id: str | None = None,
 ) -> dict[str, Any]:
     """Normalize + run the in-memory prepare pass to preview quality and module availability."""
-    raw, meta, _ = _read_staged_raw(upload_id, sheet_name)
+    raw, meta, _ = _read_staged_raw(upload_id, sheet_name, owner_id=owner_id)
     columns = [str(c) for c in raw.columns]
     try:
         config = ws.normalize_config(config_raw or {}, base=ws.DEFAULT_CONFIG)
@@ -358,10 +370,12 @@ def create_workspace_from_upload(
     config_raw: Any = None,
     date_format: str = "auto",
     sheet_name: str | None = None,
+    owner_id: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     sdir = _purge_if_expired(upload_id)
     meta_stage = ws.read_json(sdir / "meta.json")
-    raw, stage_meta, file_meta = _read_staged_raw(upload_id, sheet_name)
+    _check_upload_owner(meta_stage, owner_id)
+    raw, stage_meta, file_meta = _read_staged_raw(upload_id, sheet_name, owner_id=owner_id)
     columns = [str(c) for c in raw.columns]
 
     errors: dict[str, str] = {}

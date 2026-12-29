@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "react";
-import { AlertTriangle, Loader2, Play, RefreshCw, Save, Trash2 } from "lucide-react";
+import { AlertTriangle, Loader2, Lock, Play, RefreshCw, Save, Trash2 } from "lucide-react";
 import Modal from "./Modal";
 import { ApiError } from "../api";
+import { useAuth } from "../auth";
 import { useWorkspace } from "../workspace";
 import { CURRENCY_OPTIONS } from "../format";
 
@@ -43,7 +44,9 @@ function formFromDetail(d: any): SettingsForm {
 
 export default function SettingsModal() {
   const ws = useWorkspace();
+  const auth = useAuth();
   const open = ws.settingsOpen;
+  const deleteScope = auth.authRequired ? "from your organisation" : "from this machine";
   const detail = ws.detail;
   const isDemo = detail?.readonly || detail?.kind === "demo";
 
@@ -234,6 +237,12 @@ export default function SettingsModal() {
           <button
             type="button"
             className="btn btn-accent"
+            disabled={!ws.canCreateWorkspace}
+            title={
+              ws.canCreateWorkspace
+                ? "Upload a dataset or start from a sample"
+                : "Your role is read-only — ask an organisation admin for editor access to add data"
+            }
             onClick={() => {
               ws.closeSettings();
               ws.openWizard();
@@ -241,6 +250,12 @@ export default function SettingsModal() {
           >
             Add your data
           </button>
+          {!ws.canCreateWorkspace && (
+            <p className="settings-role-note">
+              <Lock size={13} aria-hidden="true" /> Your role is read-only. Ask an organisation admin to upgrade you to editor
+              before adding your own data.
+            </p>
+          )}
         </div>
       ) : (
         <div className="settings-body">
@@ -428,42 +443,51 @@ export default function SettingsModal() {
             <h3>
               <Trash2 size={15} /> Danger zone
             </h3>
-            <p>
-              Deleting removes this workspace's uploaded data, settings and trained results from this machine. The built-in
-              demo workspace is never affected. This cannot be undone.
-            </p>
-            <div className="delete-confirm">
-              <label htmlFor="set-delete">
-                Type <strong>{detail?.name}</strong> to confirm deletion
-              </label>
-              <div className="delete-row">
-                <input
-                  id="set-delete"
-                  type="text"
-                  value={deleteInput}
-                  onChange={(e) => setDeleteInput(e.target.value)}
-                  placeholder={detail?.name ?? "Workspace name"}
-                  autoComplete="off"
-                  disabled={deleting || jobRunning}
-                />
-                <button
-                  type="button"
-                  className="btn btn-danger"
-                  onClick={doDelete}
-                  disabled={deleteInput.trim() !== detail?.name || deleting || jobRunning}
-                  title={jobRunning ? "Wait for the running analysis to finish before deleting" : `Delete ${detail?.name}`}
-                >
-                  {deleting ? <Loader2 size={14} className="spin" /> : <Trash2 size={14} />} Delete workspace
-                </button>
-              </div>
-              {jobRunning && <small>An analysis is running — deleting is disabled until it finishes.</small>}
-              {deleteError && (
-                <div className="inline-alert error" role="alert">
-                  <AlertTriangle size={15} />
-                  <span>{deleteError}</span>
+            {ws.canDeleteActive ? (
+              <>
+                <p>
+                  Deleting removes this workspace's uploaded data, settings and trained results {deleteScope}. The built-in
+                  demo workspace is never affected. This cannot be undone.
+                </p>
+                <div className="delete-confirm">
+                  <label htmlFor="set-delete">
+                    Type <strong>{detail?.name}</strong> to confirm deletion
+                  </label>
+                  <div className="delete-row">
+                    <input
+                      id="set-delete"
+                      type="text"
+                      value={deleteInput}
+                      onChange={(e) => setDeleteInput(e.target.value)}
+                      placeholder={detail?.name ?? "Workspace name"}
+                      autoComplete="off"
+                      disabled={deleting || jobRunning}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      onClick={doDelete}
+                      disabled={deleteInput.trim() !== detail?.name || deleting || jobRunning}
+                      title={jobRunning ? "Wait for the running analysis to finish before deleting" : `Delete ${detail?.name}`}
+                    >
+                      {deleting ? <Loader2 size={14} className="spin" /> : <Trash2 size={14} />} Delete workspace
+                    </button>
+                  </div>
+                  {jobRunning && <small>An analysis is running — deleting is disabled until it finishes.</small>}
+                  {deleteError && (
+                    <div className="inline-alert error" role="alert">
+                      <AlertTriangle size={15} />
+                      <span>{deleteError}</span>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
+              </>
+            ) : (
+              <p className="settings-role-note danger-locked">
+                <Lock size={13} aria-hidden="true" /> You are signed in as {ws.activeRole ?? "viewer"} on this workspace. Only an
+                organisation owner can delete it — ask an owner if it should be removed.
+              </p>
+            )}
           </section>
         </div>
       )}

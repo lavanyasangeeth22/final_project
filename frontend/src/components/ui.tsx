@@ -13,6 +13,7 @@ import {
   Upload,
 } from "lucide-react";
 import { useWorkspace } from "../workspace";
+import { useAuth } from "../auth";
 import type { ModuleKey } from "../types";
 
 export function ChartTooltip({ active, payload, label, formatter, labelFormatter }: any) {
@@ -195,6 +196,7 @@ const MODULE_TITLES: Record<string, string> = {
 /** Friendly full-page state shown whenever a workspace cannot support a module. */
 export function ModuleUnavailableCard({ moduleKey }: { moduleKey: ModuleKey }) {
   const ws = useWorkspace();
+  const auth = useAuth();
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const detail = ws.detail;
@@ -202,7 +204,7 @@ export function ModuleUnavailableCard({ moduleKey }: { moduleKey: ModuleKey }) {
   const warnings = ws.moduleWarnings(moduleKey);
   const title = MODULE_TITLES[moduleKey] ?? moduleKey;
   const isDemo = ws.activeId === "demo";
-  const canRerun = !isDemo && detail?.kind !== "demo" && !!detail && !ws.listLoading;
+  const canRerun = !isDemo && detail?.kind !== "demo" && !!detail && !ws.listLoading && ws.canEditActive;
 
   const rerun = async () => {
     setBusy(true);
@@ -261,7 +263,17 @@ export function ModuleUnavailableCard({ moduleKey }: { moduleKey: ModuleKey }) {
           <Link to="/" className="btn">
             Go to Overview <ArrowRight size={14} />
           </Link>
-          <button type="button" className="btn btn-accent" onClick={() => ws.openWizard()}>
+          <button
+            type="button"
+            className="btn btn-accent"
+            onClick={() => ws.openWizard()}
+            disabled={!ws.canCreateWorkspace}
+            title={
+              ws.canCreateWorkspace
+                ? "Upload a dataset or start from a sample"
+                : "Your role is read-only — ask an organisation admin for editor access to add data"
+            }
+          >
             <Upload size={14} /> Upload another dataset
           </button>
           {canRerun && (
@@ -269,15 +281,16 @@ export function ModuleUnavailableCard({ moduleKey }: { moduleKey: ModuleKey }) {
               <RefreshCw size={14} className={busy ? "spin" : ""} /> {busy ? "Queuing…" : "Rerun analysis"}
             </button>
           )}
-          {!isDemo && (
+          {!isDemo && ws.canEditActive && (
             <button type="button" className="btn btn-ghost" onClick={ws.openSettings}>
               <Settings2 size={14} /> Data settings
             </button>
           )}
         </div>
         <p className="unavailable-foot">
-          Workspaces are stored locally on this machine. Uploading a file with the missing fields (for example customer IDs or
-          more weeks of history) will unlock this module without affecting other workspaces.
+          {auth.authRequired
+            ? "Workspaces belong to your organisation and are only visible to its members. Uploading a file with the missing fields (for example customer IDs or more weeks of history) will unlock this module without affecting other workspaces."
+            : "Workspaces are stored locally on this machine. Uploading a file with the missing fields (for example customer IDs or more weeks of history) will unlock this module without affecting other workspaces."}
         </p>
       </section>
     </div>

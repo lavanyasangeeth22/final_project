@@ -240,34 +240,46 @@ Invoke-RestMethod http://127.0.0.1:8000/api/health | ConvertTo-Json -Depth 4
 Restore on a new machine: clone → optionally place `.env` securely → `.\run.ps1` → health + smoke.
 If artifacts are missing or you changed pipeline code, rerun `.\pipeline.ps1` and restart.
 
-## 9. Deployment checklist (not yet automated)
+## 9. Deployment checklist (local/staging; no live hosted deployment yet)
 
-There is **no Dockerfile, CI/CD workflow or process-manager config** in the repo, and the app is
-designed for local/demo use. If you host it, treat this as a minimum checklist:
+The repo has **GitHub Actions CI** (`.github/workflows/ci.yml`: frontend build, pytest, API smoke
+test) plus Phase 2 M1-M2 hosting config (`api/index.py`, `vercel.json`, Supabase migration and auth
+code), but **no Dockerfile, live Supabase/Vercel deployment or hosted-mode E2E** yet. For a local or
+staging host, treat this as the minimum checklist:
 
-1. **Do not expose it as-is with private data.** There is no authentication, CORS is `*`, `/docs`
-   and analytics endpoints are open, and `/api/assistant/status` reveals a local file path. Put it
-   behind a reverse proxy with TLS and authentication, or keep it on localhost/VPN.
-2. **Build:** run frontend build and smoke tests at the commit you deploy; deploy the tracked
-   `frontend/dist` and `backend/artifacts`, `data/processed`.
+1. **Never expose `RP_AUTH_MODE=local` (the default) with private data.** Local mode has no
+   authentication, CORS `*`, open `/docs` and `/api/assistant/status` reveals a local config path;
+   keep it on localhost/VPN only. For any shared host set `RP_AUTH_MODE=supabase` (or `required`),
+   `SUPABASE_URL`, `SUPABASE_ANON_KEY` (plus `SUPABASE_SERVICE_ROLE_KEY` for `required` / RBAC and
+   audit writes), and a comma-separated `RP_ALLOWED_ORIGINS` allow-list. In hosted modes `/docs`,
+   `/redoc` and `/openapi.json` return 404 and assistant status is redacted. Use TLS so the
+   `sb-access-token` cookie is `Secure` (only set `RP_INSECURE_COOKIES=1` for plain-HTTP localhost
+   testing). Hosted mode is verified against mocked/fake Supabase only - validate against a real
+   Supabase project before trusting it with third-party data.
+2. **Build:** run the frontend build, pytest and smoke tests at the commit you deploy; deploy the
+   tracked `frontend/dist` and `backend/artifacts`, `data/processed`.
 3. **Process:** run `python -m uvicorn app.main:app --host 127.0.0.1 --port 8000` from `backend/`
    under a process manager (e.g. systemd/NSSM/supervisor) behind nginx/Caddy/IIS reverse proxy at
-   the domain root (no subpath/base-path config exists in Vite). One worker is sufficient; multiple
-   workers each cache artifacts and are read-only safe until Phase 1 adds jobs.
+   the domain root (no subpath/base-path config exists in Vite). One worker is sufficient for local
+   mode; multiple workers share workspace files under `data/workspaces/` but each has its own
+   in-process artifact caches and job registry.
 4. **Files/permissions:** make the app directory and `.env` readable only by the service account;
-   do not expose `.env`, `.git`, `data/raw` or logs via the web server. The app does not write to
-   artifacts at runtime in v1 (except auto-creating `.env` if missing — pre-create it).
+   do not expose `.env`, `.git`, `data/raw` or logs via the web server. Uploaded/sample workspace
+   files live under `data/workspaces/` on the host's local disk (the M1 Supabase Storage adapter is
+   not wired into the workspace store yet). Pre-create `.env` if you do not want it auto-created.
 5. **Secrets:** set `AI_*` via process environment or protected `.env`; never bake keys into images
-   or static files. Rotate on suspected exposure.
+   or static files. Keep `SUPABASE_SERVICE_ROLE_KEY` server-side only (never in `VITE_*` or tracked
+   files). Rotate on suspected exposure.
 6. **Health/monitoring:** probe `GET /api/health`; watch the server log; alert on non-200 or provider
    errors (assistant failures do not affect the rest of the dashboard).
 7. **Backups/rollback:** retain previous Git commit/artifact build; roll back by redeploying the
    prior commit and restarting.
 8. **Privacy/licence:** confirm UCI dataset terms and any uploaded-data obligations before hosting;
-   add auth/TLS/data-isolation (Phase 2 requirements) before serving third-party customer data.
+   keep auth/RBAC/TLS/data-isolation in place before serving third-party customer data. RLS policies
+   in `supabase/migrations/0001_phase2_schema.sql` have not been exercised against live Postgres.
 9. **Static hosting alternative:** the React build can be hosted separately only if `VITE_API_BASE`
-   points at the API and CORS is restricted; the default supported deployment is same-origin from
-   FastAPI.
+   points at the API and hosted CORS is restricted via `RP_ALLOWED_ORIGINS`; the default supported
+   deployment is same-origin from FastAPI.
 
 ## 10. Rollback
 
@@ -294,4 +306,5 @@ designed for local/demo use. If you host it, treat this as a minimum checklist:
   automatically. Restarting the server marks any left-over `running`/`queued` jobs as failed so they
   can be retried cleanly. Delete a workspace via the UI Settings modal or `DELETE /api/workspaces/{id}`.
 - **Automated backend tests:** install `backend/requirements-dev.txt` (`pytest`, `httpx`) and run
-  `.\.venv\Scripts\python.exe -m pytest backend\tests -q` (79 tests).
+  `.\.venv\Scripts\python.exe -m pytest backend\tests -q` (125 tests, including the 40-case mocked
+  Supabase auth/RBAC + staged-upload isolation matrix in `backend/tests/test_phase2_m2.py`).
