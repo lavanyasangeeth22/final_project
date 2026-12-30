@@ -5,7 +5,7 @@
   "functions": {
     "api/index.py": {
       "maxDuration": 300,
-      "excludeFiles": "{data/raw/**,data/workspaces/**,.venv/**,frontend/node_modules/**,docs/screenshots/**,backend/tests/**}"
+      "excludeFiles": "{data/raw/**,data/workspaces/**,.venv/**,frontend/**,docs/**,supabase/**,.gstack/**,backend/tests/**,backend/worker/**,*.ps1,*.bat,README.md}"
     }
   },
   "rewrites": [
