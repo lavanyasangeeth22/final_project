@@ -6,9 +6,9 @@
 | | |
 | --- | --- |
 | **Last updated** | 2026-12-30 |
-| **Code baseline** | `main` at `756dbf9` (Phase 2 M3) + Phase 2 M2 account management (org create/rename, members, invitations, ownership transfer) |
+| **Code baseline** | `main` at `324a4f6` + live hosted provisioning scripts (`backend/apply_migrations.py`, `backend/verify_hosted.py`) + Vercel `requirements.txt` / `/tmp` cache fix |
 | **Current release** | RetailPulse v1.2 - local multi-workspace analytics + Phase 2 M1-M3 hosted auth, organisations, account management, RBAC and durable hosted storage/jobs |
-| **Next approved work** | Connect a real Supabase project + Vercel deployment and run a live worker dispatch (needs credentials/CLIs), M3 container assets if still wanted, then Phase 2 M4-M7 (share links & white-label PDF, connectors, workspace AI streaming, hardening/release) |
+| **Next approved work** | Push & redeploy Vercel (`https://finalproject-chi-murex.vercel.app`), set `RP_WORKER_CALLBACK_URL` + Supabase Auth redirect URLs, run live worker dispatch + hosted browser QA, then Phase 2 M4-M7 |
 
 ## 1. What is going on now (plain English)
 
@@ -374,7 +374,7 @@ Supabase project.
 | Phase 2 M6 - workspace AI keys, budgets & streaming | Not started |
 | Phase 2 M7 - hardening, rate limits, E2E, release | Not started (CSP/basic security headers shipped early in M3; rate limits, Playwright E2E, live backup/restore drills, release tag remain) |
 | Account management - org create/rename, members, invitations, ownership transfer | **Done** (`154/154` pytest, fake-Supabase browser QA); org deletion not built; invite emails not sent (link is shared manually); live hosted QA blocked on credentials |
-| Real Supabase project + Vercel deployment + live worker dispatch | Not started - blocked on missing Supabase/Vercel/GitHub credentials and CLIs; only mocked/fake Supabase verified locally |
+| Real Supabase project + Vercel deployment + live worker dispatch | **In progress** - Supabase migrations `0001`+`0002` applied and Auth/tables/buckets + GitHub workflow verified (`12/13` in `backend/verify_hosted.py`); Vercel initial deploy (`finalproject-chi-murex.vercel.app`) hit `500` (`FUNCTION_INVOCATION_FAILED`) due to missing root `requirements.txt` and read-only `WORKSPACES_ROOT`, fixed locally and awaiting push/redeploy + `RP_WORKER_CALLBACK_URL`/Auth redirect setup + live worker drill |
 | Automated frontend tests | Not started |
 | Phase 3 - benchmarks, integrations, public API, monitoring | Not started |
 

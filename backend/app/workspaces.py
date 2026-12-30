@@ -37,8 +37,14 @@ from typing import Any, Callable
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "data"
 # Tests (and isolated deployments) can relocate user workspaces with RP_WORKSPACES_ROOT.
+# On Vercel serverless functions, /var/task is read-only so default the local cache to /tmp.
 # Child pipeline subprocesses inherit the environment, so they resolve the same directory.
-WORKSPACES_ROOT = Path(os.environ.get("RP_WORKSPACES_ROOT") or (DATA / "workspaces"))
+_default_workspaces_root = (
+    Path(tempfile.gettempdir()) / "retailpulse-workspaces"
+    if os.environ.get("VERCEL")
+    else (DATA / "workspaces")
+)
+WORKSPACES_ROOT = Path(os.environ.get("RP_WORKSPACES_ROOT") or _default_workspaces_root)
 STAGING_ROOT = WORKSPACES_ROOT / "staging"
 DEMO_ID = "demo"
 DEMO_PROCESSED = DATA / "processed"
