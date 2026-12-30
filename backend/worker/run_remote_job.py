@@ -193,6 +193,9 @@ def execute_pipeline(
     job_path = root / workspace_id / "jobs" / f"{job_id}.json"
     env = dict(os.environ)
     env["RP_WORKSPACES_ROOT"] = str(root)
+    # The worker already hydrated `root` from Storage and publishes after exit;
+    # keep the child pipeline strictly local so `ws.load_workspace` never re-hydrates/wipes `versions/`.
+    env["RP_STORAGE_MODE"] = "local"
     env.setdefault("PYTHONIOENCODING", "utf-8")
     env.setdefault("PYTHONUNBUFFERED", "1")
     proc = subprocess.Popen(
