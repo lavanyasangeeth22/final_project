@@ -29,6 +29,7 @@ from . import db
 
 ROLE_RANK: dict[str, int] = {"viewer": 1, "editor": 2, "admin": 3, "owner": 4}
 AUTH_COOKIE_NAME = "sb-access-token"
+REFRESH_COOKIE_NAME = "sb-refresh-token"
 
 _TOKEN_CACHE_TTL = 60.0  # seconds
 _TOKEN_CACHE_MAX = 512
@@ -215,6 +216,19 @@ def supabase_auth_request(
         raise HTTPException(status_code=status, detail=str(msg)[:240]) from None
     except Exception:  # noqa: BLE001
         raise HTTPException(status_code=503, detail="Authentication provider unreachable.") from None
+
+
+def refresh_supabase_session(refresh_token: str) -> dict[str, Any]:
+    """Exchange a refresh token for a fresh Supabase session (stdlib REST, anon key)."""
+    token = str(refresh_token or "").strip()
+    if not token:
+        raise HTTPException(status_code=401, detail="No active session to refresh.")
+    data = supabase_auth_request(
+        "POST", "token?grant_type=refresh_token", body={"refresh_token": token},
+    )
+    if not isinstance(data, dict) or not data.get("access_token"):
+        raise HTTPException(status_code=401, detail="Session could not be refreshed.")
+    return data
 
 
 def require_workspace_role(

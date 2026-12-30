@@ -536,7 +536,7 @@ export interface OrgMembership {
 export interface JobInfo {
   id: string;
   workspace_id?: string;
-  state: "queued" | "running" | "succeeded" | "failed" | string;
+  state: "queued" | "running" | "cancelling" | "cancelled" | "succeeded" | "failed" | string;
   stage: string;
   progress: number;
   message: string;

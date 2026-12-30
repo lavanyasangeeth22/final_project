@@ -51,14 +51,19 @@ Everything shown in the app is derived from real computed artifacts in `data/pro
 | Demand planner / operations | Stock and staffing signals | Forecast, per-category accuracy, prediction band caveats |
 | Data analyst / student / consultant | Audit, learn, reuse the pipeline | Model Insights, pipeline scripts, reproducibility notes |
 
-**Realistic use today - local demo + bring-your-own-data + hosted auth/RBAC:** the bundled **UCI
-Online Retail II** dataset stays the read-only default `demo` workspace, and Phase 1 ships
+**Realistic use today - local demo + bring-your-own-data + hosted auth/RBAC/durability:** the bundled
+**UCI Online Retail II** dataset stays the read-only default `demo` workspace, and Phase 1 ships
 workspaces for your own CSV/Excel exports and three synthetic sample datasets (see
-[PHASE_1_SPEC.md](PHASE_1_SPEC.md)). The default `RP_AUTH_MODE=local` remains single-user without
-authentication for laptop use, CI and demos. Phase 2 M2 adds optional hosted mode
-(`RP_AUTH_MODE=supabase` or `required`): Supabase Auth sign-in, organisations, and role-gated
-workspaces (`viewer < editor < admin < owner`) while the `demo` stays public and read-only. Hosted
-mode has been verified against mocked/fake Supabase only, not a live deployment.
+[PHASE_1_SPEC.md](PHASE_1_SPEC.md)). The default `RP_AUTH_MODE=local` / `RP_STORAGE_MODE=local` /
+`RP_JOB_MODE=local` remains single-user without authentication for laptop use, CI and demos. Phase 2
+M2 adds optional hosted mode (`RP_AUTH_MODE=supabase` or `required`): Supabase Auth sign-in,
+organisations, and role-gated workspaces (`viewer < editor < admin < owner`) while the `demo` stays
+public and read-only. M3 adds password reset/confirmation resend/refresh-cookie auto-refresh, a
+Supabase Storage mirror for workspace versions/source/meta and staged uploads
+(`RP_STORAGE_MODE=supabase`), and a durable Postgres job queue + GitHub Actions worker
+(`RP_JOB_MODE=github`, migration `0002_hosted_jobs.sql`, `backend/worker/run_remote_job.py`) with
+cancel/retry/stale recovery plus `/api/healthz`, `/api/readyz`, CSP/security headers and Origin
+checks. Hosted mode has been verified against mocked/fake Supabase only, not a live deployment.
 
 ### 1.4 What it is not
 
@@ -68,8 +73,10 @@ mode has been verified against mocked/fake Supabase only, not a live deployment.
 - Not a live-deployed multi-tenant service yet: hosted auth/RBAC code exists, but no real Supabase
   project or Vercel deployment has been connected. `RP_AUTH_MODE=local` has no authentication, open
   CORS and Swagger `/docs`, so never expose it publicly with private data.
-- Not complete on collaboration/connectors yet: invitations, member management, share links,
-  connectors, per-workspace AI config and durable worker/containers are later Phase 2 milestones.
+- Not complete on collaboration/connectors yet: invitations, member management, org settings,
+  ownership transfer, share links, connectors and per-workspace AI config/streaming are later Phase 2
+  milestones; Docker container assets are not built (hosted durability uses Supabase Storage + GitHub
+  Actions instead).
 
 ---
 
@@ -84,14 +91,16 @@ Live, dated detail lives in [STATUS.md](STATUS.md); this is the summary at the d
 | Pricing/Promo and Campaign Targeting simulators | **Shipped**; smoke-checked |
 | Customer explorer (filter/search/sort/drawer) | **Shipped**; smoke- and browser-checked |
 | Pulse AI assistant (bring-your-own-key, `.env`, multiple providers) | **Shipped**; mock + live verified. UI hides provider/model names and shows a readiness status only. Redesigned navy ribbon-`P` mark. |
-| API smoke test | **24/24 passing** (`backend/smoke_test.py`) + **125/125** `pytest backend/tests` passing |
+| API smoke test | **24/24 passing** (`backend/smoke_test.py`) + **139/139** `pytest backend/tests` passing |
 | Bring-your-own-data: uploads, column mapping, workspaces, jobs, exports, samples | **Shipped** (`0d6e7d5`, polished `b53af2d`) - see [PHASE_1_SPEC.md](PHASE_1_SPEC.md) |
-| Phase 2 M1-M2: schema/RLS, storage adapter, Vercel config, ML workflow, hosted auth/orgs/RBAC UI | **Shipped** (`fa3eda7` + M2 commit) - mocked/fake Supabase verified, no live deployment yet; see [PHASE_2_SPEC.md](PHASE_2_SPEC.md) |
-| Invitations, member management, share links, connectors, AI streaming, benchmarks, public API | **Not started** - Phase 2 M3-M7 / Phase 3 |
-| CI/CD, container image, automated frontend tests | **GitHub Actions CI** (frontend build + pytest + smoke test) exists; no container image or automated frontend tests yet |
+| Phase 2 M1-M2: schema/RLS, storage adapter, Vercel config, ML workflow, hosted auth/orgs/RBAC UI | **Shipped** (`fa3eda7` + `0737549`) - mocked/fake Supabase verified, no live deployment yet; see [PHASE_2_SPEC.md](PHASE_2_SPEC.md) |
+| Phase 2 M3: Supabase Storage mirror, durable Postgres/GitHub Actions jobs + remote worker, cancel/retry/recovery, forgot/reset/resend/refresh auth, `/api/healthz` + `/api/readyz`, CSP/headers, Origin checks, cancel/retry UI | **Shipped (hosted durability)** - mocked/fake Supabase verified (`test_phase2_m3.py`), no live deployment yet; Docker assets NOT built |
+| Invitations, member management, org settings, ownership transfer, share links, connectors, AI streaming, benchmarks, public API | **Not started** - Phase 2 M4-M7 / Phase 3 |
+| CI/CD, container image, automated frontend tests | **GitHub Actions CI** (frontend build + 139-test pytest + smoke test) exists; no container image, Docker Compose stack or automated frontend tests yet |
 
-Latest code change: Phase 2 M2 - Supabase Auth proxy, organisations, workspace RBAC and role-gated
-frontend (auth screen, account menu, switcher roles, owner-only delete).
+Latest code change: Phase 2 M3 - Supabase Storage mirror, durable GitHub Actions job queue/worker
+with cancel/retry/recovery, account recovery + refresh-cookie auto-refresh, `/reset-password` UI,
+health probes, security headers/CSP and Origin CSRF checks.
 
 ---
 
@@ -668,8 +677,13 @@ Request constraints worth knowing:
   chars total; last message must be from `user`; upstream timeout is 75 s.
 - In `local` mode CORS is `allow_origins=["*"]` with `allow_credentials=False`, and there is no
   authentication or rate limiting. Hosted modes (`supabase`/`required`) use the `RP_ALLOWED_ORIGINS`
-  allow-list (empty = same-origin only) and Supabase Auth tokens on private routes; rate limiting is
-  still deferred to M7.
+  allow-list (empty = same-origin only), Supabase Auth access tokens (`sb-access-token` cookie or
+  `Authorization: Bearer …`) + refresh tokens (`sb-refresh-token` cookie; `POST /api/auth/refresh`,
+  silent refresh in `/api/auth/me`, single 401 retry in the frontend) on private routes, and reject
+  unsafe cookie-authenticated requests whose `Origin` header is cross-origin (`403`; absent `Origin`
+  allowed for scripts/tests). Every response carries CSP + security headers and `/api/` responses are
+  `Cache-Control: no-store`. `GET /api/healthz` is liveness; `GET /api/readyz` checks auth config,
+  DB, storage and durable dispatch. Rate limiting is still deferred to M7.
 - Unknown `/api/*` paths return 404; non-API paths fall back to the SPA/index.
 
 `backend/smoke_test.py` covers 24 checks across the core analytics/simulator endpoints (including
@@ -813,8 +827,14 @@ assistant mock/live checks when `assistant.py`, `.env` handling or the assistant
   roles (`viewer < editor < admin < owner`) server-side; `/docs`, `/redoc`, `/openapi.json` return
   404, assistant status returns only `configured` + `reason`, CORS uses the `RP_ALLOWED_ORIGINS`
   allow-list, and setting `Secure` cookies requires HTTPS (unless `RP_INSECURE_COOKIES=1` for local
-  HTTP tests). Hosted mode has been verified against mocked/fake Supabase only - not a live project,
-  and TLS termination / rate limiting / CSP are still deployment work (M7).
+  HTTP tests). Unsafe cookie-authenticated requests with a cross-origin `Origin` are rejected `403`.
+  Every API response carries CSP, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`,
+  `Permissions-Policy` and `Cross-Origin-Opener-Policy` (`no-store` on `/api/`); `vercel.json` mirrors
+  headers for static assets. In `RP_STORAGE_MODE=supabase` workspaces/staging are mirrored to
+  Supabase Storage; in `RP_JOB_MODE=github` jobs live in Postgres and run in the GitHub Actions worker
+  with cancel/retry/stale recovery (worker callback is guarded by `X-RP-Worker-Token` /
+  `RP_WORKER_SECRET`). Hosted mode has been verified against mocked/fake Supabase only - not a live
+  project; TLS termination/HSTS at the proxy and rate limiting remain deployment/M7 work.
 - **Secrets:** the AI key is read from `.env` (git-ignored) or process env; never returned in API
   responses. Do not log `.env`, paste keys into chat/issues, or commit `.env`. `.env.example` is the
   only tracked template. `SUPABASE_SERVICE_ROLE_KEY` is server-side only and must never be exposed
@@ -846,12 +866,16 @@ assistant mock/live checks when `assistant.py`, `.env` handling or the assistant
 - **AI assistant** can misread or omit context, is read-only (does not run simulators or modify
   artifacts), depends on an external provider/key, and is unavailable offline unless using a local
   Ollama model.
-- **Operational limits:** workspace state and uploaded files persist on local disk under
-  `data/workspaces/` (Supabase Storage is not wired into the workspace store yet); in-process caches
-  require restart after retraining; local pipeline jobs run as subprocesses with no durable external
-  queue; GitHub Actions CI exists, but there are no container images or automated frontend tests.
-  Hosted auth/RBAC has been exercised against mocked/fake Supabase only, not a live Supabase project
-  or Vercel deployment.
+- **Operational limits:** in default local mode workspace state and uploaded files persist on local
+  disk under `data/workspaces/`; with `RP_STORAGE_MODE=supabase` they mirror to Supabase Storage and
+  hydrate lazily into that local cache. In-process caches require restart after retraining. Default
+  `RP_JOB_MODE=local` pipeline jobs run as subprocesses; `RP_JOB_MODE=github` moves the queue to
+  Postgres + GitHub Actions `workflow_dispatch`, executing `backend/worker/run_remote_job.py` with
+  cancellation polling, version publish/prune and failure preservation of the previous ready version.
+  GitHub Actions CI exists (build + 139 tests + smoke), but there are no container images/Docker
+  Compose stack, live Supabase/Vercel deployment or automated frontend tests yet. Hosted auth/RBAC
+  and durability have been exercised against mocked/fake Supabase only, not a live Supabase project,
+  Vercel deployment or real GitHub Actions worker run.
 
 ---
 
@@ -860,7 +884,7 @@ assistant mock/live checks when `assistant.py`, `.env` handling or the assistant
 | Phase | Scope | Status |
 | --- | --- | --- |
 | **1 - Bring your own data** | Workspace/dataset switcher, CSV/Excel upload with column mapper, validation, parameterised pipeline and background jobs, per-workspace isolation, adaptive handling (categories, currency, margins, cutoffs), exports (CSV + PDF summary), 3 synthetic sample datasets, assistant grounded in active workspace | **Shipped** (`0d6e7d5`, polished `b53af2d`) - [PHASE_1_SPEC.md](PHASE_1_SPEC.md) |
-| **2 - Accounts & collaboration** | Sign-up/login, workspaces per client/team, roles, shareable read-only links, white-label reports, scheduled connectors (Shopify/WooCommerce/Amazon/Stripe/S3), workspace-level AI credits/keys, streaming replies | **In progress - M1-M2 shipped** (`fa3eda7` + M2 commit): schema/RLS, storage adapter, Vercel config, ML workflow, Supabase Auth proxy, organisations and RBAC; M3-M7 (durable worker, share links, connectors, AI config/streaming, hardening) pending - [PHASE_2_SPEC.md](PHASE_2_SPEC.md) |
+| **2 - Accounts & collaboration** | Sign-up/login, workspaces per client/team, roles, shareable read-only links, white-label reports, scheduled connectors (Shopify/WooCommerce/Amazon/Stripe/S3), workspace-level AI credits/keys, streaming replies | **In progress - M1-M3 shipped** (`fa3eda7`, `0737549`, M3): schema/RLS, storage adapter, Vercel config, ML workflow, Supabase Auth proxy + recovery/refresh, organisations/RBAC, Supabase Storage mirror, durable Postgres + GitHub Actions worker with cancel/retry/recovery, health probes, CSP/headers, Origin checks; Docker assets not built; M4-M7 (share links, connectors, AI config/streaming, hardening) pending - [PHASE_2_SPEC.md](PHASE_2_SPEC.md) |
 | **3 — Network, integrations & scale** | Opt-in anonymised benchmarks with k-anonymity thresholds, marketing/inventory integrations (Mailchimp/Klaviyo/Meta ads, restock tools), public API/webhooks, forecasting model monitoring/drift/retrain schedules, production storage/queue/observability | Not started |
 
 Phase 1 success statement: a non-technical user can upload an order export (or try a sample

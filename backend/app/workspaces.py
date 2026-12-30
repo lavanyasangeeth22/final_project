@@ -522,6 +522,13 @@ def load_workspace(ws_id: str) -> dict[str, Any]:
         return demo_workspace()
     if not is_valid_workspace_id(ws_id):
         raise WorkspaceNotFound(f"Workspace '{ws_id}' was not found.")
+    # Hosted mode: pull the authoritative copy from Supabase Storage when it changed
+    # (e.g. the GitHub Actions worker published a new version). No-op in local mode.
+    try:
+        from . import hosted
+    except ImportError:  # pragma: no cover - top-level module execution
+        import hosted
+    hosted.ensure_workspace_local(ws_id)
     path = workspace_meta_path(ws_id)
     if not wait_for_file(path):
         raise WorkspaceNotFound(f"Workspace '{ws_id}' was not found.")
@@ -545,14 +552,21 @@ def save_workspace(meta: dict[str, Any], touch: bool = True) -> None:
 def list_workspaces() -> list[dict[str, Any]]:
     items = [workspace_summary(demo_workspace())]
     others: list[dict[str, Any]] = []
+    try:
+        from . import hosted
+    except ImportError:  # pragma: no cover - top-level module execution
+        import hosted
+    ids: set[str] = set()
     if WORKSPACES_ROOT.exists():
         for p in sorted(WORKSPACES_ROOT.iterdir()):
-            if not p.is_dir() or p.name == "staging" or not WORKSPACE_ID_RE.match(p.name):
-                continue
-            try:
-                others.append(workspace_summary(load_workspace(p.name)))
-            except WorkspaceNotFound:
-                continue
+            if p.is_dir() and p.name != "staging" and WORKSPACE_ID_RE.match(p.name):
+                ids.add(p.name)
+    ids.update(hosted.list_remote_workspace_ids())
+    for ws_id in sorted(ids):
+        try:
+            others.append(workspace_summary(load_workspace(ws_id)))
+        except WorkspaceNotFound:
+            continue
     others.sort(key=lambda w: (w.get("created_at") or "", w["id"]), reverse=True)
     return items + others
 

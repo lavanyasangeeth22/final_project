@@ -6802,3 +6802,70 @@ input[type="range"]::-moz-range-thumb {
     padding: 6px 10px;
   }
 }
+
+/* --------------------------------------------------------------------------
+   Phase 2 account recovery + durable job controls
+   -------------------------------------------------------------------------- */
+.auth-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.auth-label-row label {
+  font-size: 10px;
+}
+.auth-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 650;
+  color: var(--indigo);
+  cursor: pointer;
+  text-decoration: none;
+  border-radius: 6px;
+}
+.auth-link:hover {
+  text-decoration: underline;
+}
+.auth-link:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.auth-link:focus-visible {
+  outline: 2px solid var(--indigo);
+  outline-offset: 2px;
+}
+.auth-resend-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+.auth-back-btn {
+  width: 100%;
+  height: 42px;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.job-progress.is-cancelled .job-bar-fill {
+  background: var(--muted);
+}
+.job-progress-error {
+  margin-top: 12px;
+}
+.job-cancel-btn {
+  color: var(--muted);
+}
+.job-cancel-btn:hover:not(:disabled) {
+  color: var(--rose);
+  border-color: var(--rose);
+}

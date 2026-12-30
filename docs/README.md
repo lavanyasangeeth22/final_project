@@ -3,7 +3,7 @@
 This folder is the portable handbook for **RetailPulse** — everything needed to understand,
 run, test, deploy, troubleshoot and extend the project from any machine.
 
-**Last reviewed:** 2026-12-29 - **Code baseline:** `fa3eda7` (`main`, Phase 2 M1) + Phase 2 M2 (auth, orgs & RBAC).
+**Last reviewed:** 2026-12-30 - **Code baseline:** `0737549` (`main`, Phase 2 M2) + Phase 2 M3 hosted durability (Storage mirror, durable GitHub Actions jobs, auth recovery/refresh, health probes, headers).
 
 ## Start here
 
@@ -13,7 +13,7 @@ run, test, deploy, troubleshoot and extend the project from any machine.
 | Know what is done, what is not done, what is happening now and what comes next | [Status & Roadmap](STATUS.md) |
 | Run, stop, rebuild, rotate keys, troubleshoot, back up or deploy the app | [Operations Runbook](RUNBOOK.md) |
 | Build or review the shipped "bring your own data" design contract | [Phase 1 Specification](PHASE_1_SPEC.md) |
-| Review shipped M1-M2 (auth/orgs/RBAC) and plan M3-M7 | [Phase 2 Specification](PHASE_2_SPEC.md) |
+| Review shipped M1-M3 (auth/orgs/RBAC + hosted durability) and plan M4-M7 | [Phase 2 Specification](PHASE_2_SPEC.md) |
 | See screenshots and the detailed model-results tables | [Root README](../README.md) |
 
 ## The project in 30 seconds
@@ -29,15 +29,21 @@ run, test, deploy, troubleshoot and extend the project from any machine.
   workflow; hosted mode (`RP_AUTH_MODE=supabase` or `required`) adds Supabase Auth sign-in, organisations,
   and role-gated workspaces (`owner` / `admin` / `editor` / `viewer`) while the `demo` stays public and
   read-only.
-- **What is not built yet:** invitations and member management, shareable links, white-label PDFs,
-  scheduled connectors, per-workspace AI keys/streaming, the durable worker/container stack, and
-  production hardening/rate limits (**Phase 2 M3–M7 / Phase 3**).
+- **Hosted durability (M3):** with `RP_STORAGE_MODE=supabase` workspace versions/source/meta and
+  staged uploads mirror to Supabase Storage; with `RP_JOB_MODE=github` ML jobs persist in Postgres
+  and run in a GitHub Actions worker with cancel/retry/recovery; hosted auth adds password reset,
+  email-confirmation resend, refresh-cookie auto-refresh, `/reset-password` UI, `/api/healthz` +
+  `/api/readyz`, CSP/security headers and Origin checks. Verified against fake Supabase only - no live
+  Supabase/Vercel project is provisioned yet.
+- **What is not built yet:** invitations and member management, org settings/ownership transfer,
+  shareable links, white-label PDFs, scheduled connectors, per-workspace AI keys/streaming, Docker
+  container assets, and production hardening/rate limits/E2E (**Phase 2 M3 remainder + M4–M7 / Phase 3**).
 - **Stack:** FastAPI + pandas/NumPy + scikit-learn/LightGBM/XGBoost + ReportLab backend; React 18 +
   TypeScript + Vite + Recharts frontend; workspace-scoped JSON/Parquet artifacts; optional
   Python-standard-library AI client configured by a local, git-ignored `.env`.
 - **Run it:** `.\run.ps1` (or double-click `run.bat`) → <http://127.0.0.1:8000/>. See the handbook
   for requirements and manual (non-Windows) commands.
-- **Verify it:** `pytest backend/tests` (125 tests), `backend/smoke_test.py` (24 API checks), and `npm run build`.
+- **Verify it:** `pytest backend/tests` (139 tests), `backend/smoke_test.py` (24 API checks), and `npm run build`.
 
 ## Document map
 
@@ -47,7 +53,7 @@ run, test, deploy, troubleshoot and extend the project from any machine.
 | [STATUS.md](STATUS.md) | Point-in-time status: verified health, done / in progress / approved next / not started, decisions, known debt, open questions | Any release, decision or meaningful status change |
 | [RUNBOOK.md](RUNBOOK.md) | Operator procedures: start/stop, health checks, rebuilds, AI-key handling, testing, troubleshooting, backups, deployment, rollback, upgrades | Operational commands or deployment model changes |
 | [PHASE_1_SPEC.md](PHASE_1_SPEC.md) | Design contract and acceptance criteria for multi-dataset workspaces, uploads, column mapping, background jobs, exports and workspace-grounded assistant (implemented) | Phase 1 maintenance or contract updates |
-| [PHASE_2_SPEC.md](PHASE_2_SPEC.md) | Implementation brief and security contract for accounts, auth/RBAC, DB/object storage, durable jobs, share links, white-label PDFs, connectors, streaming AI and public hosting (M1–M2 shipped) | Phase 2 decisions or milestone status change |
+| [PHASE_2_SPEC.md](PHASE_2_SPEC.md) | Implementation brief and security contract for accounts, auth/RBAC, DB/object storage, durable jobs, share links, white-label PDFs, connectors, streaming AI and public hosting (M1–M3 shipped: auth/RBAC + Storage mirror, durable jobs, recovery/refresh, probes/headers) | Phase 2 decisions or milestone status change |
 | [../README.md](../README.md) | Public-facing project readme: screenshots, quick start, detailed model results, responsible-use notes | UI, screenshots, results or public setup changes |
 | [../.env.example](../.env.example) | Template for the local AI configuration in `.env` | AI config keys or provider defaults change |
 
@@ -73,8 +79,9 @@ run, test, deploy, troubleshoot and extend the project from any machine.
 - Paths are relative to the project root unless stated otherwise.
 - Commands are PowerShell (Windows-first project); plain `python`/`npm` equivalents apply elsewhere.
 - **Confirmed** means verified against code or a run. **Proposed / planned** means not yet
-  implemented (Phase 2 M3–M7 / Phase 3 items). Phase 1 ("bring your own data") and Phase 2 M1–M2
-  (schema/storage/Vercel config + auth, orgs & RBAC) are implemented; their design contracts remain in
-  [PHASE_1_SPEC.md](PHASE_1_SPEC.md) and [PHASE_2_SPEC.md](PHASE_2_SPEC.md).
+  implemented (Phase 2 M3 containers and M4–M7 / Phase 3 items). Phase 1 ("bring your own data") and
+  Phase 2 M1–M3 (schema/storage/Vercel config, auth, orgs & RBAC, Supabase Storage mirror, durable
+  GitHub Actions jobs, recovery/refresh, health probes/headers) are implemented; their design
+  contracts remain in [PHASE_1_SPEC.md](PHASE_1_SPEC.md) and [PHASE_2_SPEC.md](PHASE_2_SPEC.md).
 - Verification results are stamped in [STATUS.md](STATUS.md) with a date and commit; always re-run
   the commands in the [Runbook](RUNBOOK.md) on the machine you are using.

@@ -48,10 +48,17 @@ class FakeSupabase:
         self.tokens: dict[str, dict] = {}
         self.tables: dict[str, list[dict]] = {
             "organisations": [], "memberships": [], "workspaces": [], "audit_events": [],
+            "jobs": [], "workspace_versions": [],
         }
+        self.storage: dict[str, dict[str, bytes]] = {}
+        self.refresh_tokens: dict[str, str] = {}
+        self.recovery_hashes: dict[str, str] = {}
+        self.pkce_codes: dict[str, str] = {}
+        self.auth_events: list[tuple] = []
         self.calls: list[tuple] = []
         self.fail_membership_insert = False
         self.fail_all_db = False
+        self.fail_storage = False
         self.auth_logouts: list[str] = []
 
     # -- seeding helpers -----------------------------------------------------
@@ -78,7 +85,17 @@ class FakeSupabase:
         tok = f"tok-{user_id}-{len(self.tokens) + 1}"
         email = next((u["email"] for u in self.users.values() if u["id"] == user_id), None)
         self.tokens[tok] = {"id": user_id, "email": email, "role": "authenticated"}
+        self.refresh_tokens[f"rtok-{tok}"] = user_id
         return tok
+
+    def refresh_for(self, access_token: str) -> str:
+        return f"rtok-{access_token}"
+
+    def storage_put(self, bucket: str, key: str, data: bytes) -> None:
+        self.storage.setdefault(bucket, {})[key] = data
+
+    def storage_keys(self, bucket: str) -> list[str]:
+        return sorted(self.storage.get(bucket, {}).keys())
 
     def bearer(self, user_id: str) -> dict[str, str]:
         return {"Authorization": f"Bearer {self.token_for(user_id)}"}
@@ -99,25 +116,65 @@ class FakeSupabase:
         parts = urllib.parse.urlsplit(req.full_url)
         path = parts.path
         params = {k: v[-1] for k, v in urllib.parse.parse_qs(parts.query, keep_blank_values=True).items()}
-        body = json.loads(req.data.decode("utf-8")) if req.data else None
-        prefer = req.get_header("Prefer") or ""
+        # urllib stores header names capitalised in a plain dict; read them case-insensitively
+        # because auth/REST requests are always JSON while storage uploads may be binary.
+        headers = {str(k).lower(): str(v) for k, v in req.header_items()}
+        ctype = headers.get("content-type", "").lower()
+        is_json_body = path.startswith("/rest/v1/") or path.startswith("/auth/v1/") or "json" in ctype
+        body = None
+        if req.data and is_json_body:
+            try:
+                body = json.loads(req.data.decode("utf-8"))
+            except (ValueError, UnicodeDecodeError):
+                body = None
+        prefer = headers.get("prefer", "")
         self.calls.append((method, path, params, body))
 
         if path.startswith("/auth/v1/"):
-            return self._auth(method, path, req, body)
+            return self._auth(method, path, req, body, params)
         if path.startswith("/rest/v1/"):
             if self.fail_all_db:
                 raise urllib.error.URLError("db down")
             return self._rest(method, path[len("/rest/v1/"):], params, body, prefer)
+        if path.startswith("/storage/v1/"):
+            if self.fail_storage:
+                raise urllib.error.URLError("storage down")
+            return self._storage(method, path, req, body)
         raise self._error(req.full_url, 404, {"message": "not found"})
 
-    def _auth(self, method: str, path: str, req, body):
+    def _auth(self, method: str, path: str, req, body, params: dict | None = None):
+        params = params or {}
+        self.auth_events.append((method, path, params, body))
         if path == "/auth/v1/token" and method == "POST":
+            grant = params.get("grant_type", "password")
+            if grant == "refresh_token":
+                uid = self.refresh_tokens.get((body or {}).get("refresh_token", ""))
+                user = next((u for u in self.users.values() if u["id"] == uid), None)
+                if not user:
+                    raise self._error(req.full_url, 400, {"error_description": "Invalid Refresh Token"})
+                tok = self.token_for(uid)
+                return FakeResp(json.dumps({
+                    "access_token": tok, "refresh_token": self.refresh_for(tok), "expires_in": 3600,
+                    "user": {"id": uid, "email": user["email"], "role": "authenticated"},
+                }).encode())
+            if grant == "pkce":
+                uid = self.pkce_codes.get((body or {}).get("auth_code", ""))
+                user = next((u for u in self.users.values() if u["id"] == uid), None)
+                if not user:
+                    raise self._error(req.full_url, 400, {"error_description": "invalid flow state"})
+                tok = self.token_for(uid)
+                return FakeResp(json.dumps({
+                    "access_token": tok, "refresh_token": self.refresh_for(tok), "expires_in": 3600,
+                    "user": {"id": uid, "email": user["email"], "role": "authenticated"},
+                }).encode())
             user = self.users.get((body or {}).get("email", ""))
             if not user or user["password"] != (body or {}).get("password"):
                 raise self._error(req.full_url, 400, {"error_description": "Invalid login credentials"})
             tok = self.token_for(user["id"])
-            return FakeResp(json.dumps({"access_token": tok, "expires_in": 3600, "user": {"id": user["id"], "email": user["email"], "role": "authenticated"}}).encode())
+            return FakeResp(json.dumps({
+                "access_token": tok, "refresh_token": self.refresh_for(tok), "expires_in": 3600,
+                "user": {"id": user["id"], "email": user["email"], "role": "authenticated"},
+            }).encode())
         if path == "/auth/v1/signup" and method == "POST":
             email = (body or {}).get("email", "")
             if email.startswith("pending"):
@@ -125,19 +182,103 @@ class FakeSupabase:
             uid = f"user-{uuid.uuid4().hex[:6]}"
             self.add_user(email, (body or {}).get("password", ""), uid)
             tok = self.token_for(uid)
-            return FakeResp(json.dumps({"access_token": tok, "expires_in": 3600, "user": {"id": uid, "email": email, "role": "authenticated"}}).encode())
+            return FakeResp(json.dumps({
+                "access_token": tok, "refresh_token": self.refresh_for(tok), "expires_in": 3600,
+                "user": {"id": uid, "email": email, "role": "authenticated"},
+            }).encode())
         if path == "/auth/v1/user" and method == "GET":
-            raw = req.get_header("Authorization") or ""
+            raw = {str(k).lower(): str(v) for k, v in req.header_items()}.get("authorization", "")
             tok = raw[7:].strip() if raw.lower().startswith("bearer ") else ""
             user = self.tokens.get(tok)
             if not user:
                 raise self._error(req.full_url, 401, {"message": "invalid jwt"})
             return FakeResp(json.dumps(user).encode())
+        if path == "/auth/v1/user" and method == "PUT":
+            raw = {str(k).lower(): str(v) for k, v in req.header_items()}.get("authorization", "")
+            tok = raw[7:].strip() if raw.lower().startswith("bearer ") else ""
+            token_user = self.tokens.get(tok)
+            if not token_user:
+                raise self._error(req.full_url, 401, {"message": "invalid jwt"})
+            stored = next((u for u in self.users.values() if u["id"] == token_user["id"]), None)
+            if not stored:
+                raise self._error(req.full_url, 404, {"message": "user not found"})
+            if (body or {}).get("password"):
+                stored["password"] = body["password"]
+            return FakeResp(json.dumps({"id": stored["id"], "email": stored["email"], "role": "authenticated"}).encode())
         if path == "/auth/v1/logout" and method == "POST":
-            raw = req.get_header("Authorization") or ""
+            raw = {str(k).lower(): str(v) for k, v in req.header_items()}.get("authorization", "")
             self.auth_logouts.append(raw[7:].strip() if raw.lower().startswith("bearer ") else "")
             return FakeResp(b"")
+        if path == "/auth/v1/recover" and method == "POST":
+            return FakeResp(b"{}")
+        if path == "/auth/v1/resend" and method == "POST":
+            return FakeResp(b"{}")
+        if path == "/auth/v1/verify" and method == "POST":
+            uid = self.recovery_hashes.get((body or {}).get("token_hash", ""))
+            user = next((u for u in self.users.values() if u["id"] == uid), None)
+            if not user:
+                raise self._error(req.full_url, 400, {"error_description": "invalid token"})
+            tok = self.token_for(uid)
+            return FakeResp(json.dumps({
+                "access_token": tok, "refresh_token": self.refresh_for(tok), "expires_in": 3600,
+                "user": {"id": uid, "email": user["email"], "role": "authenticated"},
+            }).encode())
         raise self._error(req.full_url, 404, {"message": "unknown auth route"})
+
+    # -- fake Supabase Storage -----------------------------------------------
+    def _storage(self, method: str, path: str, req, body):
+        if path.startswith("/storage/v1/object/list/"):
+            bucket = urllib.parse.unquote(path[len("/storage/v1/object/list/"):])
+            prefix = str((body or {}).get("prefix") or "").strip("/")
+            keys = self.storage_keys(bucket)
+            base = (prefix + "/") if prefix else ""
+            entries: dict[str, dict] = {}
+            for key in keys:
+                if base and not key.startswith(base):
+                    continue
+                rest = key[len(base):] if base else key
+                if not rest:
+                    continue
+                if "/" in rest:
+                    folder = rest.split("/", 1)[0]
+                    entries.setdefault(folder, {"name": folder, "id": None, "metadata": None})
+                else:
+                    entries[rest] = {"name": rest, "id": f"id-{rest}", "metadata": {"size": len(self.storage.get(bucket, {}).get(key, b""))}}
+            ordered = [entries[name] for name in sorted(entries)]
+            offset = int((body or {}).get("offset") or 0)
+            limit = int((body or {}).get("limit") or 1000)
+            return FakeResp(json.dumps(ordered[offset:offset + limit]).encode())
+        if path.startswith("/storage/v1/object/"):
+            rest = path[len("/storage/v1/object/"):]
+            if "/" not in rest:
+                bucket = urllib.parse.unquote(rest)
+                if method == "DELETE":
+                    prefixes = (body or {}).get("prefixes") or []
+                    bucket_map = self.storage.setdefault(bucket, {})
+                    for key in list(bucket_map):
+                        if key in prefixes:
+                            del bucket_map[key]
+                    return FakeResp(b"[]")
+                raise self._error(req.full_url, 405, {"message": "method not allowed"})
+            bucket, key = rest.split("/", 1)
+            bucket = urllib.parse.unquote(bucket)
+            key = urllib.parse.unquote(key)
+            bucket_map = self.storage.setdefault(bucket, {})
+            if method in ("POST", "PUT"):
+                bucket_map[key] = req.data or b""
+                return FakeResp(json.dumps({"Key": f"{bucket}/{key}"}).encode())
+            if method == "GET":
+                if key not in bucket_map:
+                    raise self._error(req.full_url, 404, {"message": "Object not found"})
+                return FakeResp(bucket_map[key])
+            if method == "HEAD":
+                if key not in bucket_map:
+                    raise self._error(req.full_url, 404, {"message": "Object not found"})
+                return FakeResp(b"")
+            if method == "DELETE":
+                bucket_map.pop(key, None)
+                return FakeResp(b"{}")
+        raise self._error(req.full_url, 404, {"message": "unknown storage route"})
 
     def _matches(self, row: dict, params: dict) -> bool:
         for key, val in params.items():
@@ -161,6 +302,10 @@ class FakeSupabase:
                 orgs = {o["id"]: o for o in self.tables["organisations"]}
                 for r in out:
                     r["organisations"] = orgs.get(r["org_id"])
+            order = params.get("order")
+            if order:
+                col, _, direction = order.partition(".")
+                out.sort(key=lambda r: str(r.get(col) or ""), reverse=(direction == "desc"))
             limit = int(params.get("limit") or 0)
             if limit:
                 out = out[:limit]
@@ -196,14 +341,35 @@ class FakeSupabase:
             if table == "audit_events":
                 rows.append({"id": len(rows) + 1, **(body or {})})
                 return FakeResp(b"")
+            if table == "jobs":
+                existing = next((j for j in rows if j["id"] == (body or {}).get("id")), None)
+                if existing:
+                    raise self._error("https://example.supabase.co/rest/v1/jobs", 409, {"message": "duplicate key"})
+                row = dict(body or {})
+                rows.append(row)
+                return FakeResp(json.dumps([dict(row)] if "return=representation" in prefer else []).encode())
+            if table == "workspace_versions":
+                conflict = params.get("on_conflict", "")
+                keys = [k for k in conflict.split(",") if k]
+                existing = None
+                if keys:
+                    existing = next((r for r in rows if all(r.get(k) == (body or {}).get(k) for k in keys)), None)
+                if existing is not None:
+                    existing.update(body or {})
+                    row = existing
+                else:
+                    row = {"id": f"ver-{uuid.uuid4().hex[:8]}", **(body or {})}
+                    rows.append(row)
+                return FakeResp(json.dumps([dict(row)] if "return=representation" in prefer else []).encode())
             rows.append(dict(body or {}))
-            return FakeResp(b"")
+            return FakeResp(json.dumps([dict(body or {})] if "return=representation" in prefer else []).encode())
         if method == "PATCH":
-            target = params.get("id", "")
+            updated = []
             for r in rows:
-                if target.startswith("eq.") and str(r.get("id")) == target[3:]:
+                if self._matches(r, params):
                     r.update(body or {})
-            return FakeResp(b"")
+                    updated.append(dict(r))
+            return FakeResp(json.dumps(updated if "return=representation" in prefer else []).encode())
         if method == "DELETE":
             target = params.get("id", "")
             if table == "organisations" and target.startswith("eq."):

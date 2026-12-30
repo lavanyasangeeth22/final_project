@@ -414,7 +414,7 @@ export default function UploadWizard() {
         if (cancelled) return;
         setJob(j);
         setPollError(null);
-        if (j.state === "succeeded" || j.state === "failed") {
+        if (j.state === "succeeded" || j.state === "failed" || j.state === "cancelled") {
           if (ws.activeId === createdWs) ws.refreshDetail();
           ws.refreshList();
           return;
@@ -472,11 +472,16 @@ export default function UploadWizard() {
     },
     run: {
       eyebrow: "Step 4 of 4 · Run analysis",
-      title: job?.state === "succeeded" ? "Your workspace is ready" : job?.state === "failed" ? "The analysis stopped" : "Training your models",
+      title:
+        job?.state === "succeeded"
+          ? "Your workspace is ready"
+          : job?.state === "failed" || job?.state === "cancelled"
+            ? "The analysis stopped"
+            : "Training your models",
       subtitle:
         job?.state === "succeeded"
           ? "Open the workspace to explore your dashboards, forecasts and exports."
-          : job?.state === "failed"
+          : job?.state === "failed" || job?.state === "cancelled"
             ? "Your settings and mapped data are kept — fix the issue and retry."
             : "You can close this dialog — the analysis keeps running in the background.",
     },
@@ -489,7 +494,7 @@ export default function UploadWizard() {
 
   const activeDetail = ws.detail && created && ws.detail.id === created.workspaceId ? ws.detail : null;
   const succeeded = job?.state === "succeeded";
-  const failed = job?.state === "failed";
+  const failed = job?.state === "failed" || job?.state === "cancelled";
   const successWarnings = succeeded && activeDetail ? activeDetail.warnings ?? [] : [];
 
   /* ---------------------------------------------------------------------
@@ -1299,9 +1304,21 @@ export default function UploadWizard() {
       <div className="wizard-run">
         <JobProgress
           job={job}
+          workspaceId={createdWs}
           state={job?.state}
           workspaceName={activeDetail?.name || (created ? "New workspace" : undefined)}
           error={job?.state === "failed" ? job?.error : null}
+          canManage
+          onChanged={(res) => {
+            if (res?.job?.id) {
+              setCreated((prev) => (prev ? { ...prev, jobId: res.job!.id } : prev));
+              setJob(res.job);
+              setPollError(null);
+            }
+            if (createdWs && ws.activeId === createdWs) ws.refreshDetail();
+            ws.refreshList();
+          }}
+          onRetry={retryRun}
           compact
         />
         {pollError && (job?.state === "queued" || job?.state === "running") && (

@@ -259,7 +259,7 @@ export function WorkspaceProvider({ children, readOnlyDemo = false }: { children
           );
           if (cancelled) return;
           setDetail((prev) => (prev && prev.id === id ? { ...prev, active_job: job, latest_job: job } : prev));
-          if (job.state === "succeeded" || job.state === "failed") {
+          if (job.state === "succeeded" || job.state === "failed" || job.state === "cancelled") {
             const d = await apiGet<WorkspaceDetail>(`/api/workspaces/${encodeURIComponent(id)}`, ctrl.signal, { workspace: null });
             if (cancelled) return;
             if (activeRef.current === id) applyDetail(d);

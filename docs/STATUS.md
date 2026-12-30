@@ -5,10 +5,10 @@
 
 | | |
 | --- | --- |
-| **Last updated** | 2026-12-29 |
-| **Code baseline** | `main` at `fa3eda7` (Phase 2 M1) + Phase 2 M2 (auth, orgs & RBAC) |
-| **Current release** | RetailPulse v1.2 - local multi-workspace analytics + Phase 2 M2 hosted auth, organisations & RBAC |
-| **Next approved work** | Phase 2 M3+ (durable worker/containers, share links, white-label PDF, connectors, workspace AI streaming) and connecting a real Supabase project for staging |
+| **Last updated** | 2026-12-30 |
+| **Code baseline** | `main` at `0737549` (Phase 2 M2) + Phase 2 M3 hosted durability (Supabase Storage mirror, durable GitHub Actions jobs, auth recovery/refresh, health probes & headers) |
+| **Current release** | RetailPulse v1.2 - local multi-workspace analytics + Phase 2 M1-M3 hosted auth, organisations, RBAC and durable hosted storage/jobs |
+| **Next approved work** | Connect a real Supabase project + Vercel deployment and run a live worker dispatch (needs credentials/CLIs), M3 container assets if still wanted, then Phase 2 M4-M7 (share links & white-label PDF, connectors, workspace AI streaming, hardening/release) |
 
 ## 1. What is going on now (plain English)
 
@@ -52,19 +52,78 @@ fake) and browser QA against a local fake Supabase stack (sign-up, sign-in error
 viewer / editor / admin / owner gating, owner deletion, hosted sample workspace creation, mobile).
 Nothing has been deployed to a real Supabase project or Vercel yet.
 
-## 2. Verified health snapshot (2026-12-29)
+**Phase 2 M3 - Hosted durability & account recovery** is now implemented on top of M2 (still
+`RP_AUTH_MODE=local` / `RP_STORAGE_MODE=local` / `RP_JOB_MODE=local` by default):
+
+- **Supabase Storage mirror (`backend/app/hosted.py`, `storage.py`, `workspaces.py`, `uploads.py`).**
+  With `RP_STORAGE_MODE=supabase` the local `data/workspaces/` directory becomes a working cache and
+  Supabase Storage is the durable source of truth: `workspaces/<id>/…` (source, versions, jobs,
+  `workspace.json`) in the artifacts bucket and `staging/<upload_id>/…` in the uploads bucket.
+  `workspace.json`/`meta.json` are uploaded last so readers never see a newer timestamp before its
+  artifacts. `load_workspace` lazily hydrates when the remote manifest/state/version differs or an
+  active version directory is missing; `list_workspaces` unions local directories with remote
+  workspace prefixes; staged uploads hydrate on demand, publish on save/preview/create, and their
+  remote objects are deleted on expiry/delete; workspace deletion removes remote objects.
+- **Durable jobs + GitHub Actions worker (`backend/app/jobs.py`, `db.py`, migration
+  `supabase/migrations/0002_hosted_jobs.sql`, `backend/worker/run_remote_job.py`,
+  `.github/workflows/train-workspace.yml`).** With `RP_JOB_MODE=github` (aliases `durable`,
+  `postgres`) `public.jobs` is the queue/source of truth and `public.workspace_versions` tracks
+  published versions; creating a job publishes the bundle to Storage and dispatches the workflow via
+  `workflow_dispatch` (stdlib HTTP; `RP_GITHUB_TOKEN`/`GITHUB_TOKEN`, `RP_GITHUB_REPOSITORY`,
+  `RP_GITHUB_REF`, `RP_GITHUB_WORKFLOW`). The worker checks out the repo, downloads the workspace
+  bundle to a temp dir, runs the Phase 1 pipeline while mirroring stage/progress to Postgres and
+  polling for cancellation, then publishes the new immutable version + `workspace.json` back to
+  Storage (pruning deleted versions) and updates the job/version/workspace rows. On failure the
+  previous active version is kept and the job/workspace are marked failed with the error stage. The
+  API exposes `POST …/jobs/{id}/cancel` (idempotent; restores the workspace to its previous ready
+  state or `failed`), `POST …/jobs/{id}/retry` (only failed/cancelled; creates a fresh job) and
+  `POST /api/internal/jobs/callback` (shared-secret `X-RP-Worker-Token` for `RP_WORKER_SECRET`).
+  Startup and periodic recovery fail stale `queued/running/cancelling` jobs after
+  `RP_JOB_STALE_MINUTES` (default 45). The frontend JobProgress component now shows Cancel while
+  active and Retry (via the retry endpoint) when failed/cancelled, and terminal polling includes
+  `cancelled`.
+- **Account recovery & session refresh (`backend/app/auth.py`, `main.py`, frontend `auth.tsx`,
+  `AuthScreen.tsx`, `components/ResetPasswordScreen.tsx`, `api.ts`).** Hosted modes now set an
+  additional `HttpOnly` `sb-refresh-token` cookie. New endpoints: `POST /api/auth/refresh`,
+  `POST /api/auth/forgot-password` (Supabase `/auth/v1/recover`, generic message),
+  `POST /api/auth/resend-confirmation` (`/auth/v1/resend`), `POST /api/auth/reset-password`
+  (accepts recovery `access_token`+`refresh_token`, PKCE `code`, or `token_hash`+`type`; updates the
+  password via `PUT /auth/v1/user` and starts a session). `GET /api/auth/me` silently refreshes with
+  the refresh cookie when the access cookie expired. The frontend retries once after a `401` on
+  non-auth API calls via `/api/auth/refresh` (single-flight), exposes Forgot password / Resend
+  confirmation links on the sign-in screen, and renders `/reset-password` (hash or query recovery
+  parameters) with a new-password form that strips tokens from the address bar.
+- **Ops hardening (`backend/app/main.py`, `vercel.json`).** `/api/healthz` (liveness) and
+  `/api/readyz` (auth config, DB when needed, storage, durable dispatch; `503` when unhealthy);
+  CSP + security headers on every response (`no-store` on `/api/`); unsafe cookie-authenticated
+  requests with a cross-origin `Origin` header are rejected `403` (absent `Origin` allowed for
+  scripts/tests); DB/storage failures return `503` JSON. `vercel.json` mirrors the headers for static
+  assets.
+- **Not built in M3:** `Dockerfile` / `docker-compose.yml` / `.dockerignore` (no Docker CLI on the
+  dev machine and the locked stack uses Vercel + Supabase + GitHub Actions), live
+  Supabase/Vercel provisioning and a real worker dispatch drill. Invitations/member management, org
+  settings/ownership transfer and M4-M7 remain unbuilt.
+
+Verified locally: `backend/tests/test_phase2_m3.py` (14 tests against the same in-memory fake
+Supabase extended with Storage + jobs/versions tables) plus the existing 125 tests = **139 passed**;
+frontend `tsc -b && vite build` succeeds; local-mode smoke test **24/24**. Hosted-mode flows have
+not been run against a live Supabase project or GitHub Actions worker yet.
+
+## 2. Verified health snapshot (2026-12-30)
 
 | Check | Result |
 | --- | --- |
-| Frontend production build (`npm run build`: `tsc -b && vite build`) | **Pass** - `dist/index.html` (0.91 kB), `assets/index-CBXe-WLO.css` (99.80 kB), `assets/index-pwvwQMJq.js` (898.68 kB) |
-| Backend automated suite (`pytest backend/tests -q`) | **125 passed, 0 failed** (79 Phase 1 + 6 M1 + 40 M2 tests; upstream Starlette `TestClient` deprecation notice only) |
+| Frontend production build (`npm run build`: `tsc -b && vite build`) | **Pass** - `dist/index.html` (0.91 kB), `assets/index-BjWfh0pI.css` (100.71 kB), `assets/index-B1lx8fUn.js` (909.48 kB) |
+| Backend automated suite (`pytest backend/tests -q`) | **139 passed, 0 failed** (79 Phase 1 + 6 M1 + 40 M2 + 14 M3 tests; upstream Starlette `TestClient` deprecation notice only) |
 | API smoke test (`backend/smoke_test.py`) | **24 PASS / 0 FAIL** against fresh uvicorn in `local` mode (`demo` parity unchanged); wired into `.github/workflows/ci.yml` |
 | `GET /api/health` (local) | `status: "ok"`, all five demo artifacts `true` |
+| `GET /api/healthz` / `GET /api/readyz` (local) | `200`: `status: "ok"`, jobs/storage checks ok, `mode: "local"` (database check only runs when hosted auth or durable jobs are enabled) |
 | `GET /api/auth/me` (local) | `{"mode":"local","authenticated":true,"user":{"id":"local-owner","email":"local@retailpulse.invalid","role":"owner","is_local":true}}` |
 | `GET /api/orgs` (local) | `{"items":[{"id":"local","name":"Local Workspace","slug":"local","role":"owner"}]}` |
+| M3 hosted flows (fake Supabase, pytest) | Storage publish/hydrate/delete + staging roundtrip, durable run/dispatch/cancel/retry, dispatch failure, stale recovery, callback auth, remote worker success/failure/cancel-skip, forgot/reset/resend/refresh/logout, health/ready + 503, CSP/headers, Origin CSRF, docs hidden - all pass |
 | Browser QA - local mode | `1440x1000` and `390x844`: zero horizontal overflow, zero console errors, topbar tabs fit, no account UI, switcher copy still "saved on this machine" |
-| Browser QA - hosted mode (fake Supabase) | `1440x1000` and `390x844`: auth screen, wrong-password error, sign-up -> personal org, demo preview banner, viewer / editor / admin / owner gating, account menu, owner deletion -> fallback to demo, hosted sample workspace creation + registration, zero overflow / console errors |
-| Git working tree | M2 commit on `main` (backend + tests + frontend source + rebuilt `dist` + docs); `data/workspaces/` and `.env` untouched / ignored |
+| Browser QA - hosted mode (fake Supabase) | `1440x1000` and `390x844`: auth screen, wrong-password error, sign-up -> personal org, demo preview banner, viewer / editor / admin / owner gating, account menu, owner deletion -> fallback to demo, hosted sample workspace creation + registration, zero overflow / console errors (M2 QA; M3 auth-recovery UI verified by build + local route check, not yet re-run through full hosted browser QA) |
+| Git working tree | M2 commit plus M3 changes on `main` (backend + tests + frontend source + rebuilt `dist` + docs); `data/workspaces/` and `.env` untouched / ignored |
 
 These are local verification results, not a CI guarantee for hosted mode. `RP_AUTH_MODE=supabase`
 was exercised against the in-repo mocked-Supabase tests and a local fake Supabase server, not a live
@@ -173,13 +232,57 @@ Supabase project.
       alias, error mapping, revoked session).
 - [x] Browser QA in local mode and hosted mode against a local fake Supabase stack.
 
+### Phase 2 - M3 hosted durability, account recovery & ops hardening (this commit)
+
+- [x] `backend/app/hosted.py`: workspace + staging mirror between local cache and Supabase Storage
+      (`workspaces/<id>/…` artifact bucket, `staging/<upload_id>/…` uploads bucket; meta published
+      last; deletion sweeps remote prefixes; `storage_ready` for `/api/readyz`).
+- [x] `backend/app/storage.py`: `list_keys` on the storage protocol (local + recursive Supabase
+      Storage list API).
+- [x] `backend/app/workspaces.py` / `uploads.py`: lazy hydration on load/list, publish on save /
+      sheet change / create, remote staging cleanup on expiry/delete, remote object deletion on
+      workspace delete. Dual package/top-level imports preserved.
+- [x] `backend/app/db.py`: PostgREST helpers for jobs (`create/get/list/update`, state+updated
+      queries), workspaces (`update_workspace_row`), versions (`upsert_workspace_version`) and
+      `check_db_ready`.
+- [x] `backend/app/jobs.py`: durable `RP_JOB_MODE=github|durable|postgres` backend, GitHub
+      `workflow_dispatch` via stdlib HTTP, `enqueue_job`, cancel, retry, worker callback, stale job
+      recovery, startup recovery, publish-before-dispatch ordering, dispatch-failure fallback.
+- [x] `supabase/migrations/0002_hosted_jobs.sql`: additive job columns (`error_stage`,
+      `result_json`, `updated_at`), one-active-job partial unique index, state/updated index,
+      updated_at triggers, select grants.
+- [x] `backend/worker/run_remote_job.py` + `.github/workflows/train-workspace.yml`: checkout +
+      Python 3.12 + full ML deps, download bundle, run pipeline with DB progress + cancellation
+      polling, publish version + `workspace.json`, prune deleted versions, update Postgres rows,
+      preserve previous active version on failure, optional shared-secret callback.
+- [x] `backend/app/auth.py` + `main.py`: refresh cookie + `refresh_supabase_session`,
+      `/api/auth/refresh`, `/api/auth/forgot-password`, `/api/auth/resend-confirmation`,
+      `/api/auth/reset-password` (`access_token`/PKCE `code`/`token_hash`), silent refresh in
+      `/api/auth/me`, both cookies cleared on logout, Origin check for unsafe requests, CSP/security
+      headers, `/api/healthz`, `/api/readyz`, DB/storage 503 handlers, job cancel/retry/callback
+      routes, remote object delete.
+- [x] Frontend: `api.ts` single-flight 401 refresh + retry (auth endpoints excluded), `auth.tsx`
+      `forgotPassword`/`resendConfirmation`/`resetPassword`, `AuthScreen.tsx` forgot-password view +
+      resend-confirmation link, new `ResetPasswordScreen.tsx` wired at `/reset-password` in
+      `App.tsx`, `JobProgress.tsx` cancel/retry via job endpoints + cancelled state, `Layout.tsx` /
+      `UploadWizard.tsx` refresh hooks, `workspace.tsx` / `api.ts` terminal `cancelled`, `types.ts`
+      job states, CSS additions, rebuilt `frontend/dist`.
+- [x] `backend/tests/test_phase2_m3.py`: 14 tests for storage mirror, durable jobs, remote worker,
+      auth recovery/refresh, health probes, headers, CSRF and docs hiding; extended `FakeSupabase`
+      from M2 with Storage, jobs/versions tables and recovery flows.
+- [x] `.env.example`, `vercel.json` headers, and docs updated for M3.
+- [ ] Docker/container assets (`Dockerfile`, `docker-compose.yml`, `.dockerignore`) - not built (no
+      Docker CLI locally; locked stack uses Vercel + Supabase + GitHub Actions).
+- [ ] Live Supabase/Vercel provisioning, real worker dispatch and hosted browser QA - blocked on
+      credentials/CLIs.
+
 ### Documentation and QA
 
 - [x] README model results, limitations and setup.
 - [x] Browser QA across desktop + mobile viewports, zero console errors, screenshots `01`-`18`.
 - [x] Documentation hub + handbook + status + runbook + Phase 1 spec + Phase 2 spec updated; Phase 2
-      §3 security modes, §4 enforcement note, §7 API status, §9 matrix tests and §10 milestones
-      reflect M1-M2.
+      §3 security modes/lifecycle, §4 enforcement note, §7 API status, §8 checklist, §9 matrix tests,
+      §10 milestones and §12 definition-of-done status reflect M1-M3.
 - [x] GitHub Actions CI workflow (`.github/workflows/ci.yml`: frontend build + backend `pytest` + API smoke test).
 - [ ] Automated frontend tests, container image, live Supabase/Vercel staging deployment - not started.
 - [ ] Hosted-mode screenshots in `docs/screenshots/` - not added yet (QA captures were local temp files).
@@ -190,13 +293,14 @@ Supabase project.
 | --- | --- |
 | Phase 2 M1 - schema/RLS, storage adapter, Vercel config, ML worker | **Done** (`fa3eda7`) |
 | Phase 2 M2 - auth, orgs & RBAC, role-gated frontend | **Done** (`125/125` pytest, browser QA local + fake Supabase) |
-| Phase 2 M3 - durable worker & containers | Not started |
+| Phase 2 M3 - hosted durable storage/jobs, auth recovery/refresh, health probes, headers, cancel/retry UI | **Hosted durability done** (`139/139` pytest, `24/24` smoke, `npm run build`); containers NOT built |
+| Phase 2 M3 remainder - `Dockerfile` + `docker-compose.yml` + `.dockerignore` | Not built (no Docker CLI locally; not required by the locked Vercel/Supabase/GitHub Actions stack) |
 | Phase 2 M4 - share links & white-label PDF | Not started |
 | Phase 2 M5 - connectors (S3 CSV + Shopify) | Not started |
 | Phase 2 M6 - workspace AI keys, budgets & streaming | Not started |
-| Phase 2 M7 - hardening, rate limits, E2E, release | Not started |
+| Phase 2 M7 - hardening, rate limits, E2E, release | Not started (CSP/basic security headers shipped early in M3; rate limits, Playwright E2E, live backup/restore drills, release tag remain) |
 | Invitations, member management, org settings, ownership transfer | Not built yet (no endpoints; listed in PHASE_2_SPEC §7) |
-| Real Supabase project + Vercel deployment | Not started (only mocked/fake Supabase verified locally) |
+| Real Supabase project + Vercel deployment + live worker dispatch | Not started - blocked on missing Supabase/Vercel/GitHub credentials and CLIs; only mocked/fake Supabase verified locally |
 | Automated frontend tests | Not started |
 | Phase 3 - benchmarks, integrations, public API, monitoring | Not started |
 
@@ -228,25 +332,35 @@ Supabase project.
 
 ## 6. Known limitations and technical debt
 
-- **Auth is verified against mocks/fakes only:** no real Supabase project has been connected yet;
-  RLS policies have not been exercised against a live Postgres, and hosted workspace files still
-  live on the API host's local disk (the Supabase Storage adapter from M1 is not wired into the
-  workspace store yet). Treat hosted mode as staging-ready code, not a deployed service.
-- **Frontend SDK not added:** the React app talks to our `/api/auth/*` proxy rather than the
-  Supabase JS SDK, so there is no client-side token refresh flow yet; an expired token shows the
-  sign-in screen again on the next request.
-- **Missing account-management features:** invitations, member/role management, org rename/delete,
-  ownership transfer, password reset and email-confirmation UX are not built (email confirmation
-  only shows a "check your inbox" notice; `ensure_personal_org` on first login is the only org
-  creation path).
-- **Admin role has no unique powers yet** beyond `editor`: connectors, share links, AI config and
-  invites (the admin-only features) belong to M4-M6.
+- **Hosted durability is verified against mocks/fakes only:** no real Supabase project has been
+  connected yet; migrations/RLS have not been exercised against live Postgres, Supabase Storage
+  buckets/RLS have not been provisioned, and GitHub Actions `workflow_dispatch` + worker callback
+  have not been run against the real repository. Storage hydration/publish, durable jobs, recovery
+  and the remote worker were tested with in-memory fake Supabase only. Treat hosted mode as
+  staging-ready code, not a deployed service.
+- **Live provisioning steps still required:** apply `0001_phase2_schema.sql` and
+  `0002_hosted_jobs.sql`, create the `retailpulse-artifacts`/`retailpulse-uploads` Storage buckets,
+  configure Supabase Auth redirect URLs (reset password -> `/reset-password`) and SMTP/email
+  templates, set Vercel env vars (`RP_AUTH_MODE=required`/`supabase`, `RP_STORAGE_MODE=supabase`,
+  `RP_JOB_MODE=github`, Supabase keys, `RP_GITHUB_TOKEN`, `RP_GITHUB_REPOSITORY`,
+  `RP_WORKER_SECRET`, optional `RP_WORKER_CALLBACK_URL`), and add the same secrets/vars to GitHub
+  Actions. None of this can be verified without Supabase/Vercel/GitHub credentials and CLIs.
+- **Reset/confirmation emails depend on Supabase Auth config:** the app calls Supabase
+  `/auth/v1/recover` and `/auth/v1/resend`; actual delivery requires SMTP configured in Supabase, and
+  the reset link must redirect to `<app-origin>/reset-password` (the confirmation email link should
+  redirect to the app origin). The frontend handles hash (`access_token`) and query (`code`,
+  `token_hash`) recovery parameters, but live email links are untested.
+- **Missing account-management features:** invitations, member/role management, org rename/delete
+  and ownership transfer are not built (`ensure_personal_org` on first login is still the only org
+  creation path). Admin role still has no unique powers beyond `editor` until M4-M6.
 - **Single retailer demo:** the bundled UCI dataset cannot answer for another store until a
   workspace is created and trained; module availability depends on mapped columns.
 - **Associational models:** elasticity is not causal; targeting is not an uplift model; churn/CLV
   are estimates (see handbook §12).
-- **No Docker/container assets or rate limiting/CSP yet** (M3/M7); `RP_AUTH_MODE=local` is not
-  loopback-enforced by the app, so never expose it publicly.
+- **No Docker/container assets and no rate limiting yet** (M3 remainder / M7); `RP_AUTH_MODE=local`
+  is not loopback-enforced by the app, so never expose it publicly. HSTS is expected from the
+  hosting proxy; CSRF protection is an Origin-header check plus `SameSite=Lax` (no per-session token
+  yet).
 - **Assistant support limits:** request body max 40 messages, backend trims history to 16 messages /
   16k chars; provider timeout 75 s; local-mode status still exposes `config_path`, provider and model
   (hosted modes redact to `configured` + `reason`). Assistant endpoints are not in `smoke_test.py`.
@@ -260,16 +374,20 @@ Supabase project.
 
 ## 7. Open questions for the next milestones
 
-1. **M3 worker/queue:** Postgres-backed job table + GitHub Actions dispatch (free) vs a long-running
-   container worker; how workspace artifacts move from local disk to Supabase Storage on Vercel's
-   ephemeral filesystem.
-2. **Account management scope:** whether invites/member management/org settings ship as a small M2b
-   before M3, and which roles can grant `owner`.
-3. **Share links (D6):** default expiry length, passcode requirement, whether any customer-level CSV
+1. **Live deployment credentials:** who provisions the Supabase project (apply `0001` + `0002`,
+   buckets, Auth redirect/SMTP), Vercel project/env vars, and GitHub Actions secrets (`SUPABASE_URL`,
+   `SUPABASE_SERVICE_ROLE_KEY`, `RP_WORKER_SECRET`, callback URL)? Required before any hosted-mode
+   browser QA or real worker drill.
+2. **Containers:** the locked stack (D1–D4) is Vercel + Supabase + GitHub Actions; decide whether
+   `Dockerfile`/`docker-compose.yml` are still wanted for local/self-host parity or can be dropped
+   from M3 since no Docker CLI is available here.
+3. **Account management scope:** whether invites/member management/org settings/ownership transfer
+   ship before M4, and which roles can grant `owner`.
+4. **Share links (D6):** default expiry length, passcode requirement, whether any customer-level CSV
    may ever be shared.
-4. **Connectors (D5):** confirm S3/GCS CSV + Shopify first; credentials encryption key management.
-5. **Rate limits & abuse:** which limits (login, signup, uploads, AI chat, PDF generation) are
-   required before any public launch.
+5. **Connectors (D5):** confirm S3/GCS CSV + Shopify first; credentials encryption key management.
+6. **Rate limits & abuse:** which limits (login, signup, password reset, uploads, AI chat, PDF
+   generation) are required before any public launch (M7).
 
 ## 8. How to re-check status
 
@@ -277,19 +395,22 @@ Supabase project.
 # from project root
 git status --short
 git log --oneline -6
-.\.venv\Scripts\python.exe -X utf8 -m pytest backend/tests -q -p no:cacheprovider -W ignore   # 125 tests
+.\.venv\Scripts\python.exe -X utf8 -m pytest backend/tests -q -p no:cacheprovider -W ignore   # 139 tests
 cd frontend; npm run build; cd ..                                                              # rebuilds dist/
 # local mode (default) - start backend then:
 .\.venv\Scripts\python.exe backend\smoke_test.py                                               # 24 checks on :8000
 Invoke-RestMethod http://127.0.0.1:8000/api/health | ConvertTo-Json -Depth 4
+Invoke-RestMethod http://127.0.0.1:8000/api/healthz | ConvertTo-Json -Depth 4                 # liveness
+Invoke-RestMethod http://127.0.0.1:8000/api/readyz | ConvertTo-Json -Depth 5                  # readiness
 Invoke-RestMethod http://127.0.0.1:8000/api/auth/me | ConvertTo-Json -Depth 4                   # local-owner identity
 Invoke-RestMethod http://127.0.0.1:8000/api/orgs | ConvertTo-Json -Depth 4                      # local org
 ```
 
-For hosted-mode local testing set `RP_AUTH_MODE=supabase` (or `required`), `SUPABASE_URL`,
-`SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY` (plus `RP_INSECURE_COOKIES=1` only when testing over
-plain HTTP on localhost) before starting uvicorn. For build, browser QA, troubleshooting, deployment
-and rollback procedures see [RUNBOOK.md](RUNBOOK.md).
+For hosted-mode local testing set `RP_AUTH_MODE=supabase` (or `required`) with `SUPABASE_URL`,
+`SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`; add `RP_STORAGE_MODE=supabase` for Storage
+hydration/publish and `RP_JOB_MODE=github` + `RP_GITHUB_TOKEN` + `RP_GITHUB_REPOSITORY` for durable
+jobs (plus `RP_INSECURE_COOKIES=1` only when testing over plain HTTP on localhost). For build,
+browser QA, troubleshooting, deployment and rollback procedures see [RUNBOOK.md](RUNBOOK.md).
 
 ## 9. Update rule
 

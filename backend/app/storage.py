@@ -20,7 +20,10 @@ import urllib.request
 from pathlib import Path, PurePosixPath
 from typing import Protocol
 
-from . import workspaces as ws
+try:  # imported as app.storage by the API, or as a top-level module by scripts
+    from . import workspaces as ws
+except ImportError:  # pragma: no cover
+    import workspaces as ws
 
 DEFAULT_UPLOADS_BUCKET = "retailpulse-uploads"
 DEFAULT_ARTIFACTS_BUCKET = "retailpulse-artifacts"
@@ -49,6 +52,7 @@ class StorageBackend(Protocol):
     def get_bytes(self, bucket: str, key: str) -> bytes: ...
     def exists(self, bucket: str, key: str) -> bool: ...
     def delete(self, bucket: str, key: str) -> None: ...
+    def list_keys(self, bucket: str, prefix: str = "", *, limit: int | None = None) -> list[str]: ...
 
 
 class LocalStorageBackend:
@@ -88,6 +92,26 @@ class LocalStorageBackend:
         target = self._path(bucket, key)
         if target.is_file():
             target.unlink()
+
+    def list_keys(self, bucket: str, prefix: str = "", *, limit: int | None = None) -> list[str]:
+        root = self._path(bucket, "_root_").parent
+        if not root.is_dir():
+            return []
+        clean = str(prefix or "").replace("\\", "/").strip("/")
+        base = root / clean if clean else root
+        if base.is_file():
+            return [clean]
+        if not base.is_dir():
+            return []
+        keys: list[str] = []
+        for path in sorted(base.rglob("*")):
+            if not path.is_file():
+                continue
+            rel = path.relative_to(root).as_posix()
+            keys.append(rel)
+            if limit is not None and len(keys) >= limit:
+                break
+        return keys
 
 
 class SupabaseStorageBackend:
@@ -188,6 +212,62 @@ class SupabaseStorageBackend:
                 return
             detail = exc.read().decode("utf-8", errors="replace")[:200]
             raise StorageError(f"Supabase delete failed (HTTP {exc.code}): {detail}") from None
+
+    def list_keys(self, bucket: str, prefix: str = "", *, limit: int | None = None) -> list[str]:
+        """Recursively list object keys beneath ``prefix`` using Supabase's list API."""
+        safe_bucket = urllib.parse.quote(_sanitize_key(bucket), safe="")
+        clean = str(prefix or "").replace("\\", "/").strip("/")
+        url = f"{self.base_url}/storage/v1/object/list/{safe_bucket}"
+        keys: list[str] = []
+        pending: list[str] = [clean]
+        seen_folders: set[str] = set()
+        while pending:
+            folder = pending.pop(0)
+            if folder in seen_folders:
+                continue
+            seen_folders.add(folder)
+            offset = 0
+            while True:
+                body = {
+                    "prefix": folder,
+                    "limit": 1000,
+                    "offset": offset,
+                    "sortBy": {"column": "name", "order": "asc"},
+                }
+                req = urllib.request.Request(
+                    url, data=json.dumps(body).encode("utf-8"), method="POST",
+                    headers=self._headers({"Content-Type": "application/json"}),
+                )
+                try:
+                    with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                        entries = json.loads(resp.read().decode("utf-8") or "[]")
+                except urllib.error.HTTPError as exc:
+                    if exc.code in (400, 404):
+                        entries = []
+                    else:
+                        detail = exc.read().decode("utf-8", errors="replace")[:200]
+                        raise StorageError(f"Supabase list failed (HTTP {exc.code}): {detail}") from None
+                except Exception as exc:  # noqa: BLE001
+                    raise StorageError(f"Supabase list unreachable: {type(exc).__name__}") from None
+                if not isinstance(entries, list) or not entries:
+                    break
+                for entry in entries:
+                    name = str((entry or {}).get("name") or "").strip("/")
+                    if not name:
+                        continue
+                    full = f"{folder}/{name}" if folder else name
+                    # Supabase returns folder placeholders with id/metadata set to null.
+                    is_folder = entry.get("id") is None and entry.get("metadata") is None
+                    if is_folder:
+                        pending.append(full)
+                    else:
+                        keys.append(full)
+                        if limit is not None and len(keys) >= limit:
+                            return keys
+                if len(entries) < 1000:
+                    break
+                offset += len(entries)
+        return keys
 
 
 def get_storage() -> StorageBackend:

@@ -13,7 +13,9 @@ React (Vite + TypeScript + Recharts) dashboard.
 > tracks what is done and what is next, the [Runbook](docs/RUNBOOK.md) covers operations and
 > troubleshooting, the [Phase 1 Specification](docs/PHASE_1_SPEC.md) documents the shipped
 > bring-your-own-data upgrade, and the [Phase 2 Specification](docs/PHASE_2_SPEC.md) covers the
-> hosted stack (M1-M2 shipped: schema/RLS, storage adapter, auth, organisations and RBAC).
+> hosted stack (M1-M3 shipped: schema/RLS, storage adapter, auth, organisations and RBAC plus
+> Supabase Storage mirror, durable GitHub Actions jobs, account recovery/refresh, health probes and
+> security headers; Docker assets and M4-M7 still pending).
 
 ---
 
@@ -91,13 +93,22 @@ plain-language explanations, every analytics/simulator/explorer endpoint accepts
 results export to CSV or a ReportLab management PDF, and Pulse AI stays scoped strictly to the
 active workspace.
 
-**Hosted auth, organisations & RBAC (Phase 2 M2):** `RP_AUTH_MODE=local` remains the default with no
+**Hosted auth, organisations & RBAC (Phase 2 M2) + hosted durability (M3):**
+`RP_AUTH_MODE=local`, `RP_STORAGE_MODE=local` and `RP_JOB_MODE=local` remain the defaults with no
 account UI and the synthetic local owner. Setting `RP_AUTH_MODE=supabase` (or `required`) turns on
-Supabase Auth through `/api/auth/login|signup|logout|me` with an `HttpOnly` session cookie, a
-sign-in/create-account screen with a read-only demo preview, an account menu listing organisations
-and roles, and backend-enforced role checks (`viewer < editor < admin < owner`) on every private
-workspace route. The bundled `demo` stays publicly readable and immutable; other-organisation
-workspaces return 404. Invitations, share links, connectors and durable containers are later
+Supabase Auth through `/api/auth/login|signup|logout|me|refresh|forgot-password|resend-confirmation|reset-password`
+with `HttpOnly` `sb-access-token` and `sb-refresh-token` cookies (auto-refreshed once on `401`), a
+sign-in/create-account/forgot-password screen, a `/reset-password` page for recovery links, an
+account menu listing organisations and roles, and backend-enforced role checks
+(`viewer < editor < admin < owner`) on every private workspace route. The bundled `demo` stays
+publicly readable and immutable; other-organisation workspaces return 404. Setting
+`RP_STORAGE_MODE=supabase` mirrors workspace versions/source/meta and staged uploads to Supabase
+Storage and hydrates them lazily; setting `RP_JOB_MODE=github` (aliases `durable`, `postgres`) moves
+jobs to Postgres + GitHub Actions `workflow_dispatch`, executed by
+`backend/worker/run_remote_job.py`, with cancel/retry and stale-job recovery. `/api/healthz`,
+`/api/readyz`, CSP/security headers and cross-origin unsafe-request checks are live. Everything
+hosted is verified against fake Supabase only - no live Supabase/Vercel project is provisioned yet.
+Docker assets, invitations, share links, connectors, AI streaming and rate limits are later
 milestones - see [docs/PHASE_2_SPEC.md](docs/PHASE_2_SPEC.md).
 
 | Workspace switcher | Upload & column mapping |
@@ -439,10 +450,16 @@ Project_retailpulse/
 | Method | Endpoint | Purpose |
 | --- | --- | --- |
 | GET | `/api/health` | Status + artifact presence |
-| POST | `/api/auth/login` | Sign in via Supabase Auth (hosted modes) and set the `sb-access-token` cookie; local mode returns the synthetic owner |
+| GET | `/api/healthz` | Liveness probe (`{"status":"ok"}`) |
+| GET | `/api/readyz` | Readiness probe (auth config, DB when hosted, storage, durable job dispatch; `503` when unhealthy) |
+| POST | `/api/auth/login` | Sign in via Supabase Auth (hosted modes) and set `sb-access-token` + `sb-refresh-token` cookies; local mode returns the synthetic owner |
 | POST | `/api/auth/signup` | Create a Supabase Auth account, bootstrap a personal organisation and start a session (hosted modes) |
-| POST | `/api/auth/logout` | Clear the session cookie and token cache |
-| GET | `/api/auth/me` | Current identity/mode (`local` synthetic owner, or the Supabase user) |
+| POST | `/api/auth/logout` | Clear both session cookies and the token cache |
+| GET | `/api/auth/me` | Current identity/mode; in hosted modes silently refreshes the access cookie with the refresh cookie when needed |
+| POST | `/api/auth/refresh` | Exchange the refresh cookie for a new session cookie pair |
+| POST | `/api/auth/forgot-password` | Send a Supabase Auth recovery email (generic response, no account enumeration) |
+| POST | `/api/auth/resend-confirmation` | Resend the Supabase Auth sign-up confirmation email (generic response) |
+| POST | `/api/auth/reset-password` | Complete a recovery link (`access_token`+`refresh_token`, PKCE `code`, or `token_hash`+`type`) and set the new password |
 | GET | `/api/orgs` | List the caller's organisations with their role (hosted modes; `local` returns the local org) |
 | GET | `/api/overview` | KPIs, monthly/weekly series, categories, countries, weekdays, hours, top products |
 | GET | `/api/forecast?series=Total` | Forecast artifact, optionally filtered to one series |
@@ -460,8 +477,11 @@ Project_retailpulse/
 | POST | `/api/workspaces/uploads/{id}/preview` | Preview normalized rows, quality counts & predicted module availability |
 | POST | `/api/workspaces` | Create workspace from staged upload + mapping/config and enqueue pipeline job |
 | GET / PATCH / DELETE | `/api/workspaces/{id}` | Inspect, update display/analysis settings, or delete an uploaded/sample workspace (`demo` is immutable) |
-| POST | `/api/workspaces/{id}/run` | Queue a pipeline rerun for the workspace |
+| POST | `/api/workspaces/{id}/run` | Queue a pipeline rerun for the workspace (durable dispatch when `RP_JOB_MODE=github`) |
 | GET | `/api/workspaces/{id}/jobs` | List recent jobs (plus `/jobs/{job_id}` for polling) |
+| POST | `/api/workspaces/{id}/jobs/{job_id}/cancel` | Cancel an active job (idempotent); restores the previous ready workspace state |
+| POST | `/api/workspaces/{id}/jobs/{job_id}/retry` | Queue a new job from a `failed` or `cancelled` job |
+| POST | `/api/internal/jobs/callback` | Worker-only status callback authenticated with `X-RP-Worker-Token` (`RP_WORKER_SECRET`) |
 | GET | `/api/samples` | List synthetic sample datasets (plus `POST /api/workspaces/samples/{sample_id}` to seed & run) |
 | GET | `/api/workspaces/{id}/exports/{filename}` | Download CSV export (`forecast.csv`, `segments.csv`, `customers.csv`, `targets.csv`) |
 | POST | `/api/workspaces/{id}/exports/scenario` | Download pricing or targeting scenario CSV |
@@ -475,16 +495,20 @@ Project_retailpulse/
 ## 6. QA and verification
 
 - **Automated backend tests:** `pytest backend/tests -q` (with `backend/requirements-dev.txt`) —
-  **125 passed, 0 failed**: 79 Phase 1 tests (normalization, config/thresholds, pipeline preparation,
+  **139 passed, 0 failed**: 79 Phase 1 tests (normalization, config/thresholds, pipeline preparation,
   synthetic samples, workspace CRUD/isolation, exports, demo parity), 6 Phase 2 M1 storage/worker
-  tests, and 40 Phase 2 M2 mocked-Supabase auth/RBAC matrix tests (every read route for each role,
+  tests, 40 Phase 2 M2 mocked-Supabase auth/RBAC matrix tests (every read route for each role,
   anonymous 401s, cross-tenant 404s, role thresholds, owner-scoped staged uploads, demo
-  public-readonly, DB 503s, docs/status redaction, session revocation, `required` alias).
+  public-readonly, DB 503s, docs/status redaction, session revocation, `required` alias), and 14
+  Phase 2 M3 tests (Storage publish/hydrate/remote listing/delete + staging, durable job
+  dispatch/conflict/cancel/retry, dispatch failure, stale recovery, callback secret, remote worker
+  success/failure/cancelled-skip, forgot/reset/resend/refresh/logout, healthz/readyz, security
+  headers, Origin CSRF, docs hidden).
 - **API smoke test:** `backend/smoke_test.py` — **24/24 checks pass** (all demo endpoints, invalid
   inputs return 400, missing customer 404, pricing discounts reduce profit at 35% margin, optimizer
   uplift positive, price increases handled, targeting math consistent, unknown categories/segments rejected).
-- **Frontend build:** `tsc -b && vite build` passes with no type errors (`index-CBXe-WLO.css` 99.80 kB,
-  `index-pwvwQMJq.js` 898.68 kB; gzip JS ~243 kB).
+- **Frontend build:** `tsc -b && vite build` passes with no type errors (`index-BjWfh0pI.css` 100.71 kB,
+  `index-B1lx8fUn.js` 909.48 kB; gzip JS ~246 kB).
 - **Browser QA:** every page verified in headless Chromium at 1440×1000, 1280×720, 1024×900,
   768×1000 and 390×844 — **zero console errors**, no horizontal page overflow, no clipped topbar tabs.
 - **Phase 2 M2 browser QA:** local mode (`1440×1000`, `390×844`) unchanged with no account UI; hosted
@@ -543,11 +567,14 @@ Project_retailpulse/
   dashboard, but a model can still misread or omit details, and hand calculations for hypothetical
   price or campaign scenarios are estimates. Treat replies as decision support and check the source
   page before acting.
-- **Hosted auth/RBAC is staging-ready code, not a live service.** Supabase Auth verification, org
-  roles and audit hooks were tested against in-memory mocks and a local fake Supabase/PostgREST
-  stack, not a real Supabase project; RLS policies have not run on live Postgres, workspace files
-  still live on the API host's local disk, and invitations/member management/share links/connectors
-  are not built yet. `RP_AUTH_MODE=local` has no auth and must not be exposed publicly.
+- **Hosted auth/RBAC and M3 durability are staging-ready code, not a live service.** Supabase Auth
+  verification, org roles, audit hooks, Supabase Storage mirroring, durable Postgres jobs, the
+  GitHub Actions worker and auth recovery/refresh were tested against in-memory mocks and a local
+  fake Supabase (Auth + PostgREST + Storage) stack, not a real Supabase/Vercel project or a real
+  GitHub Actions dispatch; RLS policies and migrations `0001`/`0002` have not run on live Postgres,
+  Storage buckets and Auth redirect/SMTP settings are not provisioned, and recovery emails are
+  untested end-to-end. Invitations/member management/share links/connectors/Docker assets are not
+  built yet. `RP_AUTH_MODE=local` has no auth and must not be exposed publicly.
 - **GDPR/ethics:** customer IDs are anonymised integers from the public dataset; no personal data is used.
 
 ---

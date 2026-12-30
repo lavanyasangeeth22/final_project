@@ -19,9 +19,11 @@ from typing import Any
 import pandas as pd
 
 try:  # imported as app.uploads by the API
+    from . import hosted
     from . import jobs
     from . import workspaces as ws
 except ImportError:  # pragma: no cover - direct script/test execution
+    import hosted
     import jobs
     import workspaces as ws
 
@@ -104,10 +106,12 @@ def _staging_meta_path(upload_id: str) -> Path:
 
 def _purge_if_expired(upload_id: str) -> Path:
     sdir = ws.staging_dir(upload_id)
+    hosted.ensure_staging_local(upload_id)
     if not sdir.is_dir():
         raise ws.WorkspaceNotFound("Upload not found or expired. Upload the file again.")
     meta_path = sdir / "meta.json"
     if not meta_path.is_file() or (time.time() - meta_path.stat().st_mtime) > 24 * 3600:
+        hosted.delete_staging_objects(upload_id)
         shutil.rmtree(sdir, ignore_errors=True)
         raise ws.WorkspaceNotFound("Upload expired (staged uploads are kept for 24 hours). Upload the file again.")
     return sdir
@@ -123,6 +127,7 @@ def delete_staging(upload_id: str) -> None:
         sdir = ws.staging_dir(upload_id)
     except ws.WorkspaceError:
         return
+    hosted.delete_staging_objects(upload_id)
     shutil.rmtree(sdir, ignore_errors=True)
 
 
@@ -180,6 +185,7 @@ async def save_upload(upload, workspace_name: str | None = None, owner_id: str |
             "selected_sheet": info["selected_sheet"],
         }
         ws.atomic_write_json(sdir / "meta.json", meta)
+        hosted.publish_staging(upload_id)
         return _public_introspection(meta, info)
     except Exception:
         shutil.rmtree(sdir, ignore_errors=True)
@@ -238,6 +244,7 @@ def get_upload(upload_id: str, sheet_name: str | None = None, owner_id: str | No
             "selected_sheet": info["selected_sheet"], "row_count": info["row_count"],
         })
         ws.atomic_write_json(sdir / "meta.json", meta)
+        hosted.publish_staging(upload_id)
     else:
         info = _read_info_from_meta(meta)
     return _public_introspection(meta, info)
@@ -357,8 +364,14 @@ def _create_workspace_from_canonical(
     meta["active_job_id"] = job["id"]
     meta["last_job_id"] = job["id"]
     ws.save_workspace(meta, touch=False)
+    hosted.publish_workspace(ws_id, ("meta", "source", "jobs"))
     if enqueue:
         jobs.enqueue_job(ws_id, job["id"])
+        try:
+            # Dispatch can fail fast in durable mode; return the authoritative final record.
+            job = jobs.read_job(ws_id, job["id"])
+        except Exception:  # noqa: BLE001
+            pass
     return meta, job
 
 

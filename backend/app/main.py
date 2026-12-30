@@ -1,12 +1,13 @@
 from __future__ import annotations
 
+import hmac
 import os
 import sys
 import threading
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import pandas as pd
 from fastapi import Body, FastAPI, File, Form, HTTPException, Query, Request, Response, UploadFile
@@ -15,8 +16,11 @@ from fastapi.responses import FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 from . import auth as auth_mod
+from . import db as db_mod
 from . import exports as export_mod
+from . import hosted as hosted_mod
 from . import jobs as job_mod
+from . import storage as storage_mod
 from . import uploads as upload_mod
 from . import workspaces as ws
 from .assistant import AssistantError, assistant_status, chat as assistant_chat
@@ -93,6 +97,22 @@ async def _upload_error_handler(request: Request, exc: UploadFormatError) -> JSO
     return JSONResponse(status_code=int(getattr(exc, "status_code", 400) or 400), content={"detail": exc.message})
 
 
+@app.exception_handler(db_mod.DatabaseError)
+async def _database_error_handler(request: Request, exc: db_mod.DatabaseError) -> JSONResponse:
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "The hosted database is temporarily unavailable. Please try again shortly."},
+    )
+
+
+@app.exception_handler(storage_mod.StorageError)
+async def _storage_error_handler(request: Request, exc: storage_mod.StorageError) -> JSONResponse:
+    return JSONResponse(
+        status_code=503,
+        content={"detail": "The hosted file store is temporarily unavailable. Please try again shortly."},
+    )
+
+
 # ---------------------------------------------------------------------------
 # Shared helpers
 # ---------------------------------------------------------------------------
@@ -113,6 +133,63 @@ def _cfg(ctx: ws.WorkspaceVersion) -> dict[str, Any]:
 # Health
 # ---------------------------------------------------------------------------
 _HEALTH_FILES = ["forecast.json", "segments.json", "churn_clv.json", "elasticity.json", "customer_scores.parquet"]
+
+
+@app.get("/api/healthz")
+def healthz() -> dict[str, Any]:
+    """Liveness probe: the process is up (never touches external services)."""
+    return {"status": "ok", "mode": auth_mod.auth_mode()}
+
+
+@app.get("/api/readyz")
+def readyz() -> JSONResponse:
+    """Readiness probe: auth config, database, storage and hosted job dispatch are usable."""
+    checks: dict[str, Any] = {}
+    ok = True
+    try:
+        auth_info = auth_mod.validate_auth_config()
+        checks["auth"] = {"ok": True, "mode": auth_info.get("mode")}
+    except RuntimeError:
+        checks["auth"] = {"ok": False, "mode": auth_mod.auth_mode()}
+        ok = False
+
+    job_mode = job_mod.jobs_mode()
+    jobs_check: dict[str, Any] = {"ok": True, "mode": job_mode}
+    if job_mod.durable_jobs_enabled():
+        dispatch_ok = job_mod.github_dispatch_configured()
+        jobs_check["dispatch_configured"] = dispatch_ok
+        if not dispatch_ok:
+            jobs_check["ok"] = False
+        try:
+            db_mod.check_db_ready()
+            jobs_check["database"] = True
+        except Exception:  # noqa: BLE001
+            jobs_check["database"] = False
+            jobs_check["ok"] = False
+    checks["jobs"] = jobs_check
+    if not jobs_check["ok"]:
+        ok = False
+
+    needs_db = job_mod.durable_jobs_enabled() or auth_mod.auth_enabled()
+    if needs_db and not job_mod.durable_jobs_enabled():
+        try:
+            db_mod.check_db_ready()
+            checks["database"] = {"ok": True}
+        except Exception:  # noqa: BLE001
+            checks["database"] = {"ok": False}
+            ok = False
+    elif needs_db and job_mod.durable_jobs_enabled():
+        checks["database"] = {"ok": bool(jobs_check.get("database"))}
+
+    storage_info = hosted_mod.storage_ready()
+    checks["storage"] = {
+        "ok": storage_info.get("ok") == "true",
+        "mode": storage_info.get("mode"),
+    }
+    if checks["storage"]["ok"] is False:
+        ok = False
+
+    return JSONResponse(status_code=200 if ok else 503, content={"status": "ok" if ok else "unavailable", "checks": checks})
 
 
 @app.get("/api/health")
@@ -535,8 +612,12 @@ def _detail(ws_id: str) -> dict[str, Any]:
     return out
 
 
-def _start_job_locked(ws_id: str) -> dict[str, Any]:
-    """Caller must hold ``_START_LOCK``. Validates, creates the queued job and enqueues it."""
+def _start_job_locked(ws_id: str, created_by: str | None = None) -> dict[str, Any]:
+    """Caller must hold ``_START_LOCK``. Validates, creates the queued job and persists state.
+
+    Dispatching the job (in-process thread or GitHub workflow) happens OUTSIDE the lock
+    in the route handler so a slow provider never blocks other requests.
+    """
     meta = ws.load_workspace(ws_id)
     if ws_id == ws.DEMO_ID:
         raise ws.WorkspaceReadonly("The built-in demo workspace is read-only.")
@@ -552,7 +633,7 @@ def _start_job_locked(ws_id: str) -> dict[str, Any]:
             errors={"workspace": "This workspace has no stored order lines."},
         )
     version = ws.next_version_name(ws_id)
-    job = job_mod.create_job(ws_id, version)
+    job = job_mod.create_job(ws_id, version, created_by=created_by)
     meta["active_job_id"] = job["id"]
     meta["last_job_id"] = job["id"]
     meta["last_job_version"] = version
@@ -560,7 +641,8 @@ def _start_job_locked(ws_id: str) -> dict[str, Any]:
     meta["last_error"] = None
     ws.save_workspace(meta)
     ws.invalidate_cache(ws_id)
-    job_mod.enqueue_job(ws_id, job["id"])
+    hosted_mod.publish_workspace(ws_id, ("meta", "jobs"))
+    job_mod.sync_workspace_state(meta)
     return job
 
 
@@ -610,6 +692,33 @@ def _audit_workspace(user: auth_mod.AuthUser | None, workspace_id: str, action: 
 
 
 _DOCS_PATHS = {"/docs", "/docs/", "/redoc", "/redoc/", "/openapi.json", "/docs/oauth2-redirect"}
+_UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def _request_origin_allowed(request: Request) -> bool:
+    """Origin/Sec-Fetch-Site CSRF check for cookie-authenticated unsafe requests.
+
+    Requests without browser metadata (server-to-server, curl, existing tests) are allowed;
+    when a browser supplies ``Origin`` it must match this host or ``RP_ALLOWED_ORIGINS``.
+    """
+    origin = (request.headers.get("origin") or "").strip()
+    if origin:
+        if origin.lower() == "null":
+            return False
+        parsed = urlsplit(origin)
+        if not parsed.scheme or not parsed.netloc:
+            return False
+        if origin.rstrip("/").lower() in {o.lower() for o in _allowed_origins()}:
+            return True
+        hosts = {
+            (request.headers.get("host") or "").strip().lower(),
+            (request.headers.get("x-forwarded-host") or "").strip().lower(),
+        }
+        hosts.discard("")
+        return parsed.netloc.lower() in hosts
+    if (request.headers.get("sec-fetch-site") or "").strip().lower() == "cross-site":
+        return False
+    return True
 
 
 @app.middleware("http")
@@ -619,6 +728,11 @@ async def _workspace_auth_guard(request: Request, call_next):
         # Hosted modes do not expose interactive API docs publicly.
         if path in _DOCS_PATHS:
             return JSONResponse(status_code=404, content={"detail": "Not found"})
+        if path.startswith("/api/internal/"):
+            # Worker callbacks authenticate with a shared secret, never a browser cookie.
+            return await call_next(request)
+        if request.method in _UNSAFE_METHODS and path.startswith("/api/") and not _request_origin_allowed(request):
+            return JSONResponse(status_code=403, content={"detail": "Cross-origin request rejected."})
         if path.startswith("/api/") and not path.startswith("/api/auth/"):
             ws_param = request.query_params.get("workspace")
             if ws_param and ws_param != ws.DEMO_ID:
@@ -627,6 +741,33 @@ async def _workspace_auth_guard(request: Request, call_next):
                 except HTTPException as exc:
                     return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail})
     return await call_next(request)
+
+
+@app.middleware("http")
+async def _security_headers(request: Request, call_next):
+    response = await call_next(request)
+    connect = " ".join(["'self'", *_allowed_origins()])
+    csp = (
+        "default-src 'self'; "
+        "script-src 'self'; "
+        "style-src 'self' 'unsafe-inline'; "
+        f"connect-src {connect}; "
+        "img-src 'self' data: blob:; "
+        "font-src 'self' data:; "
+        "object-src 'none'; "
+        "base-uri 'self'; "
+        "form-action 'self'; "
+        "frame-ancestors 'none'"
+    )
+    response.headers.setdefault("Content-Security-Policy", csp)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=(), payment=()")
+    response.headers.setdefault("Cross-Origin-Opener-Policy", "same-origin")
+    if request.url.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
 
 
 @app.get("/api/workspaces")
@@ -778,6 +919,8 @@ def patch_workspace(request: Request, workspace_id: str, req: WorkspacePatchRequ
             meta["name"] = upload_mod.clean_workspace_name(req.name)
         ws.save_workspace(meta)
         ws.invalidate_cache(workspace_id)
+        hosted_mod.publish_workspace(workspace_id, ("meta",))
+        job_mod.sync_workspace_state(meta)
     changed = sorted(set(updates.keys()) | ({"name"} if req.name is not None else set()))
     _audit_workspace(user, workspace_id, "workspace.update", {"fields": changed})
     return _detail(workspace_id)
@@ -795,6 +938,7 @@ def delete_workspace(request: Request, workspace_id: str) -> Response:
                 "The analysis is still running for this workspace. Wait for it to finish before deleting it.",
                 workspace=workspace_id,
             )
+        hosted_mod.delete_workspace_objects(workspace_id)
         ws.delete_workspace_files(workspace_id)
     if auth_mod.auth_enabled() and user is not None and not user.is_local:
         try:
@@ -812,6 +956,7 @@ def run_workspace(request: Request, workspace_id: str, req: RunWorkspaceRequest 
     user, _ = auth_mod.require_workspace_role(request, workspace_id, "editor")
     if workspace_id == ws.DEMO_ID:
         raise ws.WorkspaceReadonly("The built-in demo workspace is read-only.")
+    created_by = None if (user is None or user.is_local) else user.id
     with _START_LOCK:
         meta = ws.load_workspace(workspace_id)
         if job_mod.active_job(workspace_id) is not None:
@@ -822,7 +967,12 @@ def run_workspace(request: Request, workspace_id: str, req: RunWorkspaceRequest 
         if req is not None and req.config:
             meta["config"] = ws.normalize_config(req.config, base=meta.get("config") or dict(ws.DEFAULT_CONFIG))
             ws.save_workspace(meta)
-        job = _start_job_locked(workspace_id)
+        job = _start_job_locked(workspace_id, created_by=created_by)
+    job_mod.enqueue_job(workspace_id, job["id"])
+    try:
+        job = job_mod.read_job(workspace_id, job["id"])
+    except ws.WorkspaceError:
+        pass
     _audit_workspace(user, workspace_id, "workspace.run", {"job_id": job["id"], "version": job.get("version")})
     return {"job_id": job["id"], "job": job_mod.public_job(job), "workspace": _detail(workspace_id)}
 
@@ -838,6 +988,45 @@ def workspace_job_detail(request: Request, workspace_id: str, job_id: str) -> di
     auth_mod.require_workspace_role(request, workspace_id, "viewer")
     ws.load_workspace(workspace_id)  # 404 if unknown
     return job_mod.public_job(job_mod.read_job(workspace_id, job_id))
+
+
+@app.post("/api/workspaces/{workspace_id}/jobs/{job_id}/cancel")
+def cancel_workspace_job(request: Request, workspace_id: str, job_id: str) -> dict[str, Any]:
+    user, _ = auth_mod.require_workspace_role(request, workspace_id, "editor")
+    if workspace_id == ws.DEMO_ID:
+        raise ws.WorkspaceReadonly("The built-in demo workspace is read-only.")
+    ws.load_workspace(workspace_id)  # 404 if unknown
+    job = job_mod.cancel_job(workspace_id, job_id)
+    _audit_workspace(user, workspace_id, "job.cancel", {"job_id": job_id})
+    return {"job": job_mod.public_job(job), "workspace": _detail(workspace_id)}
+
+
+@app.post("/api/workspaces/{workspace_id}/jobs/{job_id}/retry")
+def retry_workspace_job(request: Request, workspace_id: str, job_id: str) -> dict[str, Any]:
+    user, _ = auth_mod.require_workspace_role(request, workspace_id, "editor")
+    if workspace_id == ws.DEMO_ID:
+        raise ws.WorkspaceReadonly("The built-in demo workspace is read-only.")
+    created_by = None if (user is None or user.is_local) else user.id
+    with _START_LOCK:
+        ws.load_workspace(workspace_id)  # 404 if unknown
+        previous = job_mod.read_job(workspace_id, job_id)
+        if previous.get("state") not in ("failed", "cancelled"):
+            raise ws.WorkspaceConflict(
+                "Only failed or cancelled analyses can be retried.",
+                workspace=workspace_id, job_id=job_id,
+            )
+        new_job = _start_job_locked(workspace_id, created_by=created_by)
+    job_mod.enqueue_job(workspace_id, new_job["id"])
+    try:
+        new_job = job_mod.read_job(workspace_id, new_job["id"])
+    except ws.WorkspaceError:
+        pass
+    _audit_workspace(user, workspace_id, "job.retry", {"job_id": new_job["id"], "retry_of": job_id})
+    return {
+        "job_id": new_job["id"],
+        "job": job_mod.public_job(new_job),
+        "workspace": _detail(workspace_id),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -999,17 +1188,50 @@ def _user_json(user: auth_mod.AuthUser) -> dict[str, Any]:
     return {"id": user.id, "email": user.email, "role": user.role, "is_local": user.is_local}
 
 
+_REFRESH_COOKIE_MAX_AGE = 60 * 60 * 24 * 30
+
+
+def _secure_cookies() -> bool:
+    return auth_mod.auth_enabled() and (os.environ.get("RP_INSECURE_COOKIES") != "1")
+
+
 def _set_auth_cookie(response: Response, token: str, max_age: int = 3600) -> None:
-    secure = auth_mod.auth_enabled() and (os.environ.get("RP_INSECURE_COOKIES") != "1")
     response.set_cookie(
         key=auth_mod.AUTH_COOKIE_NAME,
         value=token,
         httponly=True,
         samesite="lax",
-        secure=secure,
+        secure=_secure_cookies(),
         max_age=max_age,
         path="/",
     )
+
+
+def _set_refresh_cookie(response: Response, token: str, max_age: int = _REFRESH_COOKIE_MAX_AGE) -> None:
+    response.set_cookie(
+        key=auth_mod.REFRESH_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        secure=_secure_cookies(),
+        max_age=max_age,
+        path="/",
+    )
+
+
+def _set_session_cookies(response: Response, data: dict[str, Any]) -> str:
+    tok = str(data.get("access_token") or "")
+    if tok:
+        _set_auth_cookie(response, tok, int(data.get("expires_in") or 3600))
+    refresh = str(data.get("refresh_token") or "")
+    if refresh:
+        _set_refresh_cookie(response, refresh)
+    return tok
+
+
+def _clear_session_cookies(response: Response) -> None:
+    response.delete_cookie(key=auth_mod.AUTH_COOKIE_NAME, path="/")
+    response.delete_cookie(key=auth_mod.REFRESH_COOKIE_NAME, path="/")
 
 
 @app.post("/api/auth/login")
@@ -1019,10 +1241,8 @@ def auth_login(req: AuthCredentialsRequest, response: Response) -> dict[str, Any
     data = auth_mod.supabase_auth_request(
         "POST", "token?grant_type=password", body={"email": req.email.strip(), "password": req.password},
     )
-    tok = str(data.get("access_token") or "")
+    tok = _set_session_cookies(response, data)
     user = data.get("user") or {}
-    if tok:
-        _set_auth_cookie(response, tok, int(data.get("expires_in") or 3600))
     uid = str(user.get("id") or "")
     if uid:
         try:
@@ -1044,10 +1264,8 @@ def auth_signup(req: AuthCredentialsRequest, response: Response) -> dict[str, An
     if req.display_name:
         payload["data"] = {"display_name": req.display_name.strip()}
     data = auth_mod.supabase_auth_request("POST", "signup", body=payload)
-    tok = str(data.get("access_token") or "")
+    tok = _set_session_cookies(response, data)
     user = data.get("user") or data
-    if tok:
-        _set_auth_cookie(response, tok, int(data.get("expires_in") or 3600))
     uid = str(user.get("id") or "")
     if uid and tok:
         try:
@@ -1071,8 +1289,138 @@ def auth_logout(request: Request, response: Response) -> dict[str, Any]:
         except HTTPException:
             pass
         auth_mod.clear_token_cache()
-    response.delete_cookie(key=auth_mod.AUTH_COOKIE_NAME, path="/")
+    _clear_session_cookies(response)
     return {"ok": True}
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+
+
+class ResetPasswordRequest(BaseModel):
+    password: str = Field(min_length=6, max_length=256)
+    access_token: str | None = Field(default=None, max_length=4096)
+    refresh_token: str | None = Field(default=None, max_length=4096)
+    token_hash: str | None = Field(default=None, max_length=512)
+    code: str | None = Field(default=None, max_length=512)
+    type: str | None = Field(default=None, max_length=32)
+
+
+_RESET_GENERIC_MESSAGE = "If an account exists for that email, a password reset link is on its way."
+
+
+@app.post("/api/auth/forgot-password")
+def auth_forgot_password(req: ForgotPasswordRequest) -> dict[str, Any]:
+    email = req.email.strip()
+    if "@" not in email:
+        raise HTTPException(status_code=422, detail="Enter a valid email address.")
+    if auth_mod.auth_enabled():
+        auth_mod.supabase_auth_request("POST", "recover", body={"email": email})
+    return {"ok": True, "mode": auth_mod.auth_mode(), "message": _RESET_GENERIC_MESSAGE}
+
+
+@app.post("/api/auth/resend-confirmation")
+def auth_resend_confirmation(req: ForgotPasswordRequest) -> dict[str, Any]:
+    email = req.email.strip()
+    if "@" not in email:
+        raise HTTPException(status_code=422, detail="Enter a valid email address.")
+    if auth_mod.auth_enabled():
+        auth_mod.supabase_auth_request("POST", "resend", body={"type": "signup", "email": email})
+    return {
+        "ok": True,
+        "mode": auth_mod.auth_mode(),
+        "message": "If that address is awaiting confirmation, a new confirmation email is on its way.",
+    }
+
+
+def _reset_session_from_recovery(req: ResetPasswordRequest) -> dict[str, Any]:
+    """Turn the recovery material Supabase sends (session, code, token_hash) into a session."""
+    access = (req.access_token or "").strip()
+    if access:
+        verified = auth_mod.verify_supabase_token(access)
+        return {
+            "access_token": access,
+            "refresh_token": (req.refresh_token or "").strip() or None,
+            "user": {"id": verified.id, "email": verified.email, "role": verified.role},
+        }
+    code = (req.code or "").strip()
+    if code:
+        data = auth_mod.supabase_auth_request(
+            "POST", "token?grant_type=pkce", body={"auth_code": code},
+        )
+        if not data.get("access_token"):
+            raise HTTPException(status_code=401, detail="This password reset link is invalid or has expired.")
+        return data
+    token_hash = (req.token_hash or "").strip()
+    if token_hash:
+        verify_type = (req.type or "recovery").strip() or "recovery"
+        data = auth_mod.supabase_auth_request(
+            "POST", "verify", body={"type": verify_type, "token_hash": token_hash},
+        )
+        if not data.get("access_token"):
+            raise HTTPException(status_code=401, detail="This password reset link is invalid or has expired.")
+        return data
+    raise HTTPException(status_code=400, detail="A valid password reset link is required.")
+
+
+@app.post("/api/auth/reset-password")
+def auth_reset_password(req: ResetPasswordRequest, response: Response) -> dict[str, Any]:
+    if not auth_mod.auth_enabled():
+        return {"ok": True, "mode": "local", "authenticated": True, "user": _user_json(auth_mod.LOCAL_USER)}
+    session = _reset_session_from_recovery(req)
+    access = str(session.get("access_token") or "")
+    if not access:
+        raise HTTPException(status_code=401, detail="This password reset link is invalid or has expired.")
+    updated = auth_mod.supabase_auth_request(
+        "PUT", "user", body={"password": req.password}, bearer=access,
+    )
+    # Supabase rotates the session on password change; prefer the refreshed session when returned.
+    new_access = str(updated.get("access_token") or access) if isinstance(updated, dict) else access
+    new_refresh = str(updated.get("refresh_token") or session.get("refresh_token") or "")
+    updated_user = None
+    if isinstance(updated, dict):
+        if isinstance(updated.get("user"), dict):
+            updated_user = updated.get("user")
+        elif updated.get("id"):
+            updated_user = updated
+    user = updated_user or session.get("user") or {}
+    if not isinstance(user, dict):
+        user = {}
+    if updated.get("access_token"):
+        _set_session_cookies(response, updated)
+    else:
+        _set_auth_cookie(response, new_access, 3600)
+        if new_refresh:
+            _set_refresh_cookie(response, new_refresh)
+    auth_mod.clear_token_cache()
+    uid = str(user.get("id") or "")
+    return {
+        "ok": True,
+        "mode": auth_mod.auth_mode(),
+        "authenticated": bool(new_access),
+        "user": {"id": uid, "email": user.get("email"), "role": str(user.get("role") or "authenticated"), "is_local": False} if uid else None,
+    }
+
+
+@app.post("/api/auth/refresh")
+def auth_refresh(request: Request) -> Response:
+    if not auth_mod.auth_enabled():
+        return JSONResponse(content={"ok": True, "mode": "local", "authenticated": True, "user": _user_json(auth_mod.LOCAL_USER)})
+    refresh_tok = (request.cookies.get(auth_mod.REFRESH_COOKIE_NAME) or "").strip()
+    if not refresh_tok:
+        return JSONResponse(status_code=401, content={"detail": "No active session to refresh."})
+    try:
+        data = auth_mod.refresh_supabase_session(refresh_tok)
+    except HTTPException as exc:
+        if exc.status_code == 401:
+            resp = JSONResponse(status_code=401, content={"detail": exc.detail})
+            _clear_session_cookies(resp)
+            return resp
+        raise
+    resp = JSONResponse(content={"ok": True, "mode": auth_mod.auth_mode(), "authenticated": True})
+    _set_session_cookies(resp, data)
+    auth_mod.clear_token_cache()
+    return resp
 
 
 @app.get("/api/orgs")
@@ -1087,13 +1435,46 @@ def list_orgs(request: Request) -> dict[str, Any]:
 
 
 @app.get("/api/auth/me")
-def auth_me(request: Request) -> dict[str, Any]:
+def auth_me(request: Request, response: Response) -> dict[str, Any]:
     user = auth_mod.optional_user(request)
+    if user is None and auth_mod.auth_enabled():
+        # Page reload after the short-lived access cookie expired: silently refresh using
+        # the HttpOnly refresh cookie so visitors are not bounced to the sign-in screen.
+        refresh_tok = (request.cookies.get(auth_mod.REFRESH_COOKIE_NAME) or "").strip()
+        if refresh_tok:
+            try:
+                data = auth_mod.refresh_supabase_session(refresh_tok)
+                _set_session_cookies(response, data)
+                auth_mod.clear_token_cache()
+                u = data.get("user") or {}
+                uid = str(u.get("id") or "")
+                if uid:
+                    user = auth_mod.AuthUser(id=uid, email=u.get("email"), role=str(u.get("role") or "authenticated"))
+            except HTTPException as exc:
+                if exc.status_code == 401:
+                    _clear_session_cookies(response)
     return {
         "mode": auth_mod.auth_mode(),
         "authenticated": user is not None,
         "user": _user_json(user) if user is not None else None,
     }
+
+
+@app.post("/api/internal/jobs/callback")
+def internal_job_callback(request: Request, payload: dict[str, Any] = Body(...)) -> dict[str, Any]:
+    """Authenticated worker -> API callback (shared secret, never a browser session)."""
+    expected = (os.environ.get("RP_WORKER_SECRET") or "").strip()
+    if not expected:
+        raise HTTPException(status_code=503, detail="Worker callback is not configured.")
+    supplied = (request.headers.get("X-RP-Worker-Token") or "").strip()
+    if not supplied or not hmac.compare_digest(supplied, expected):
+        raise HTTPException(status_code=403, detail="Invalid worker token.")
+    try:
+        return job_mod.worker_callback(payload)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except db_mod.DatabaseError:
+        raise HTTPException(status_code=503, detail="The hosted database is temporarily unavailable.") from None
 
 
 @app.get("/api/assistant/status")

@@ -431,9 +431,15 @@ export default function Layout() {
                 <div className="gate-wrap">
                   <JobProgress
                     job={detail.latest_job ?? detail.active_job ?? null}
+                    workspaceId={detail.id}
                     workspaceName={detail.name}
                     state={detail.state}
                     error={detail.last_error}
+                    canManage={ws.canEditActive}
+                    onChanged={async () => {
+                      await ws.refreshDetail();
+                      ws.refreshList();
+                    }}
                     onRetry={detail.state === "failed" ? retry : undefined}
                     retrying={retrying}
                     retryDisabledReason={

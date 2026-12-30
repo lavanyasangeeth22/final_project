@@ -205,6 +205,136 @@ def soft_delete_workspace(workspace_id: str) -> None:
     )
 
 
+# ---------------------------------------------------------------------------
+# Durable jobs + workspace/version state (Phase 2 M3)
+# ---------------------------------------------------------------------------
+_JOB_DB_FIELDS = (
+    "id", "workspace_id", "kind", "version_tag", "state", "stage", "progress_pct",
+    "message", "error_message", "github_run_id", "attempts", "max_attempts",
+    "created_by", "queued_at", "started_at", "finished_at", "updated_at", "result_json",
+)
+
+
+def create_job_row(job: dict[str, Any], *, created_by: str | None = None) -> None:
+    """Insert a queued job row mirroring the local job record."""
+    now = _now_iso()
+    payload = {
+        "id": job["id"],
+        "workspace_id": job["workspace_id"],
+        "kind": "pipeline",
+        "version_tag": job.get("version"),
+        "state": "queued",
+        "stage": job.get("stage") or "queued",
+        "progress_pct": int(job.get("progress") or 0),
+        "message": job.get("message"),
+        "error_message": job.get("error"),
+        "github_run_id": job.get("github_run_id"),
+        "attempts": 0,
+        "max_attempts": int(job.get("max_attempts") or 2),
+        "created_by": created_by,
+        "queued_at": job.get("created_at") or now,
+        "started_at": None,
+        "finished_at": None,
+        "updated_at": now,
+        "result_json": {},
+    }
+    rest_request("POST", "jobs", body=payload, prefer="return=minimal")
+
+
+def get_job_row(job_id: str, workspace_id: str | None = None) -> dict[str, Any] | None:
+    params: dict[str, str] = {"select": "*", "id": f"eq.{job_id}", "limit": "1"}
+    if workspace_id:
+        params["workspace_id"] = f"eq.{workspace_id}"
+    rows = rest_request("GET", "jobs", params=params) or []
+    return rows[0] if rows else None
+
+
+def list_job_rows(workspace_id: str, limit: int = 10) -> list[dict[str, Any]]:
+    rows = rest_request(
+        "GET",
+        "jobs",
+        params={
+            "select": "*",
+            "workspace_id": f"eq.{workspace_id}",
+            "order": "queued_at.desc",
+            "limit": str(max(1, min(100, int(limit)))),
+        },
+    ) or []
+    rows = sorted(rows, key=lambda r: (str(r.get("queued_at") or ""), str(r.get("id") or "")), reverse=True)
+    return rows[:limit]
+
+
+def list_job_rows_by_state(states: tuple[str, ...], limit: int = 100) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for state in states:
+        rows = rest_request(
+            "GET",
+            "jobs",
+            params={"select": "*", "state": f"eq.{state}", "limit": str(limit)},
+        ) or []
+        out.extend(rows)
+    return out
+
+
+def update_job_row(job_id: str, fields: dict[str, Any]) -> None:
+    payload = {k: v for k, v in fields.items() if k in _JOB_DB_FIELDS or k in ("error_stage",)}
+    payload["updated_at"] = _now_iso()
+    rest_request("PATCH", "jobs", params={"id": f"eq.{job_id}"}, body=payload, prefer="return=minimal")
+
+
+def update_workspace_row(workspace_id: str, fields: dict[str, Any]) -> None:
+    allowed = {
+        "name", "state", "kind", "config_json", "trained_config_json", "mapping_json",
+        "source_json", "active_version_id", "deleted_at",
+    }
+    payload = {k: v for k, v in fields.items() if k in allowed}
+    payload["updated_at"] = _now_iso()
+    rest_request("PATCH", "workspaces", params={"id": f"eq.{workspace_id}"}, body=payload, prefer="return=minimal")
+
+
+def upsert_workspace_version(
+    *,
+    workspace_id: str,
+    version_tag: str,
+    storage_prefix: str,
+    manifest_json: dict[str, Any],
+    counts_json: dict[str, Any] | None = None,
+    windows_json: dict[str, Any] | None = None,
+    quality_json: dict[str, Any] | None = None,
+    categories_json: list[str] | None = None,
+) -> dict[str, Any] | None:
+    rows = rest_request(
+        "POST",
+        "workspace_versions",
+        params={"on_conflict": "workspace_id,version_tag"},
+        body={
+            "workspace_id": workspace_id,
+            "version_tag": version_tag,
+            "storage_prefix": storage_prefix,
+            "manifest_json": manifest_json or {},
+            "counts_json": counts_json or {},
+            "windows_json": windows_json or {},
+            "quality_json": quality_json or {},
+            "categories_json": categories_json or [],
+        },
+        prefer="resolution=merge-duplicates,return=representation",
+    )
+    if isinstance(rows, list) and rows:
+        return rows[0]
+    # Some PostgREST/fake variants return no representation on merge; read it back.
+    found = rest_request(
+        "GET",
+        "workspace_versions",
+        params={"select": "*", "workspace_id": f"eq.{workspace_id}", "version_tag": f"eq.{version_tag}", "limit": "1"},
+    ) or []
+    return found[0] if found else None
+
+
+def check_db_ready() -> bool:
+    rest_request("GET", "organisations", params={"select": "id", "limit": "1"})
+    return True
+
+
 def log_audit_event(
     org_id: str | None,
     actor_user_id: str | None,

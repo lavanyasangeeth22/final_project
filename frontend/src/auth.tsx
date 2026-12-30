@@ -51,6 +51,18 @@ export interface AuthContextValue {
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
   refreshOrgs: () => Promise<OrgMembership[]>;
+  forgotPassword: (email: string) => Promise<{ ok: boolean; message: string }>;
+  resendConfirmation: (email: string) => Promise<{ ok: boolean; message: string }>;
+  resetPassword: (payload: ResetPasswordPayload) => Promise<AuthResult>;
+}
+
+export interface ResetPasswordPayload {
+  password: string;
+  access_token?: string;
+  refresh_token?: string;
+  token_hash?: string;
+  code?: string;
+  type?: string;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -159,6 +171,42 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setEpoch((n) => n + 1);
   }, []);
 
+  const forgotPassword = useCallback(async (email: string): Promise<{ ok: boolean; message: string }> => {
+    return apiPost<{ ok: boolean; message: string }>(
+      "/api/auth/forgot-password",
+      { email: email.trim() },
+      undefined,
+      { workspace: null },
+    );
+  }, []);
+
+  const resendConfirmation = useCallback(async (email: string): Promise<{ ok: boolean; message: string }> => {
+    return apiPost<{ ok: boolean; message: string }>(
+      "/api/auth/resend-confirmation",
+      { email: email.trim() },
+      undefined,
+      { workspace: null },
+    );
+  }, []);
+
+  const resetPassword = useCallback(
+    async (payload: ResetPasswordPayload): Promise<AuthResult> => {
+      const res = await apiPost<AuthResult>(
+        "/api/auth/reset-password",
+        payload,
+        undefined,
+        { workspace: null },
+      );
+      if (res.authenticated || res.user) {
+        await refresh();
+        setDemoPreview(false);
+        setEpoch((n) => n + 1);
+      }
+      return res;
+    },
+    [refresh],
+  );
+
   const enterDemoPreview = useCallback(() => setDemoPreview(true), []);
   const exitDemoPreview = useCallback(() => setDemoPreview(false), []);
 
@@ -185,10 +233,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logout,
       refresh,
       refreshOrgs,
+      forgotPassword,
+      resendConfirmation,
+      resetPassword,
     }),
     [
       mode, authRequired, loading, loadError, user, authenticated, orgs, orgsLoading, orgsError, epoch,
       demoPreview, enterDemoPreview, exitDemoPreview, login, signup, logout, refresh, refreshOrgs,
+      forgotPassword, resendConfirmation, resetPassword,
     ],
   );
 

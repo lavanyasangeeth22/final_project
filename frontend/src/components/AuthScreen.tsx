@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { FormEvent } from "react";
 import {
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   CheckCircle2,
   Database,
@@ -16,7 +17,7 @@ import {
 import { ApiError } from "../api";
 import { useAuth } from "../auth";
 
-function AuthBrandMark() {
+export function AuthBrandMark() {
   return (
     <svg width="34" height="34" viewBox="0 0 24 24" fill="none" aria-hidden="true">
       <defs>
@@ -32,11 +33,11 @@ function AuthBrandMark() {
   );
 }
 
-type Tab = "signin" | "signup";
+type View = "signin" | "signup" | "forgot";
 
 export default function AuthScreen() {
   const auth = useAuth();
-  const [tab, setTab] = useState<Tab>("signin");
+  const [view, setView] = useState<View>("signin");
   const [displayName, setDisplayName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -44,38 +45,82 @@ export default function AuthScreen() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [pendingEmail, setPendingEmail] = useState<string | null>(null);
+  const [resending, setResending] = useState(false);
 
-  const isSignup = tab === "signup";
-  const heading = useMemo(() => (isSignup ? "Create your account" : "Welcome back"), [isSignup]);
+  const isSignup = view === "signup";
+  const isForgot = view === "forgot";
+  const heading = useMemo(
+    () => (isForgot ? "Reset your password" : isSignup ? "Create your account" : "Welcome back"),
+    [isForgot, isSignup],
+  );
 
-  const switchTab = (next: Tab) => {
-    if (submitting || next === tab) return;
-    setTab(next);
+  const switchView = (next: View) => {
+    if (submitting || next === view) return;
+    setView(next);
     setError(null);
     setNotice(null);
+  };
+
+  const resendConfirmation = async (address: string) => {
+    if (resending || submitting) return;
+    const clean = address.trim();
+    if (!clean || !/^[^\s@]+@[^\s@]+$/.test(clean)) {
+      setError("Enter a valid email address.");
+      return;
+    }
+    setResending(true);
+    setError(null);
+    try {
+      const res = await auth.resendConfirmation(clean);
+      setPendingEmail(clean);
+      setNotice(res.message || "If that address is awaiting confirmation, a new confirmation email is on its way.");
+    } catch (err: any) {
+      setError(err instanceof ApiError ? err.detail : err?.message ?? "Could not resend the confirmation email.");
+    } finally {
+      setResending(false);
+    }
   };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (submitting) return;
     setError(null);
-    setNotice(null);
     const cleanEmail = email.trim();
     if (!cleanEmail || !/^[^\s@]+@[^\s@]+$/.test(cleanEmail)) {
       setError("Enter a valid email address.");
+      return;
+    }
+    if (isForgot) {
+      setSubmitting(true);
+      setNotice(null);
+      try {
+        const res = await auth.forgotPassword(cleanEmail);
+        setNotice(res.message || "If an account exists for that email, a password reset link is on its way.");
+      } catch (err: any) {
+        if (err instanceof ApiError) {
+          setError(err.status === 422 ? "Enter a valid email address." : err.detail || "Something went wrong. Please try again.");
+        } else {
+          setError(err?.message ?? "Something went wrong. Please try again.");
+        }
+      } finally {
+        setSubmitting(false);
+      }
       return;
     }
     if (password.length < 6) {
       setError("Your password needs at least 6 characters.");
       return;
     }
+    setNotice(null);
     setSubmitting(true);
     try {
       if (isSignup) {
         const res = await auth.signup(cleanEmail, password, displayName);
         if (res.email_confirmation_required || !res.authenticated) {
+          setPendingEmail(cleanEmail);
           setNotice("Check your inbox to confirm your email address, then sign in.");
-          setTab("signin");
+          setView("signin");
           setPassword("");
         }
       } else {
@@ -84,8 +129,10 @@ export default function AuthScreen() {
     } catch (err: any) {
       if (err instanceof ApiError) {
         if (err.status === 422) setError("Check your email address and password (at least 6 characters).");
-        else if (err.status === 401 && !isSignup) setError(err.detail || "Invalid email or password.");
-        else setError(err.detail || "Something went wrong. Please try again.");
+        else if (err.status === 401 && !isSignup) {
+          setError(err.detail || "Invalid email or password.");
+          if (/confirm/i.test(err.detail || "")) setPendingEmail(cleanEmail);
+        } else setError(err.detail || "Something went wrong. Please try again.");
       } else {
         setError(err?.message ?? "Something went wrong. Please try again.");
       }
@@ -112,38 +159,49 @@ export default function AuthScreen() {
         <div className="auth-heading">
           <h1 id="auth-title">{heading}</h1>
           <p>
-            {isSignup
-              ? "Start a private organisation workspace for your retail data and team."
-              : "Sign in to open your organisation's workspaces and dashboards."}
+            {isForgot
+              ? "Enter the email address for your account and we will send a link to choose a new password."
+              : isSignup
+                ? "Start a private organisation workspace for your retail data and team."
+                : "Sign in to open your organisation's workspaces and dashboards."}
           </p>
         </div>
 
-        <div className="auth-tabs" role="tablist" aria-label="Account access">
-          <button
-            type="button"
-            role="tab"
-            id="auth-tab-signin"
-            aria-selected={!isSignup}
-            aria-controls="auth-form"
-            className={`auth-tab ${!isSignup ? "active" : ""}`}
-            onClick={() => switchTab("signin")}
-          >
-            Sign in
-          </button>
-          <button
-            type="button"
-            role="tab"
-            id="auth-tab-signup"
-            aria-selected={isSignup}
-            aria-controls="auth-form"
-            className={`auth-tab ${isSignup ? "active" : ""}`}
-            onClick={() => switchTab("signup")}
-          >
-            Create account
-          </button>
-        </div>
+        {!isForgot && (
+          <div className="auth-tabs" role="tablist" aria-label="Account access">
+            <button
+              type="button"
+              role="tab"
+              id="auth-tab-signin"
+              aria-selected={!isSignup}
+              aria-controls="auth-form"
+              className={`auth-tab ${!isSignup ? "active" : ""}`}
+              onClick={() => switchView("signin")}
+            >
+              Sign in
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="auth-tab-signup"
+              aria-selected={isSignup}
+              aria-controls="auth-form"
+              className={`auth-tab ${isSignup ? "active" : ""}`}
+              onClick={() => switchView("signup")}
+            >
+              Create account
+            </button>
+          </div>
+        )}
 
-        <form className="auth-form" id="auth-form" role="tabpanel" aria-labelledby={isSignup ? "auth-tab-signup" : "auth-tab-signin"} onSubmit={submit} noValidate>
+        <form
+          className="auth-form"
+          id="auth-form"
+          role={isForgot ? undefined : "tabpanel"}
+          aria-labelledby={isForgot ? "auth-title" : isSignup ? "auth-tab-signup" : "auth-tab-signin"}
+          onSubmit={submit}
+          noValidate
+        >
           {error && (
             <div className="inline-alert error" role="alert">
               <AlertTriangle size={15} />
@@ -154,6 +212,22 @@ export default function AuthScreen() {
             <div className="inline-alert good" role="status">
               <CheckCircle2 size={15} />
               <span>{notice}</span>
+            </div>
+          )}
+          {pendingEmail && !isForgot && (
+            <div className="auth-resend-row">
+              <span>
+                Did not get the email for <strong>{pendingEmail}</strong>?
+              </span>
+              <button
+                type="button"
+                className="auth-link"
+                onClick={() => resendConfirmation(pendingEmail)}
+                disabled={resending || submitting}
+              >
+                {resending ? <Loader2 size={12} className="spin" aria-hidden="true" /> : null}
+                {resending ? "Sending…" : "Resend confirmation email"}
+              </button>
             </div>
           )}
 
@@ -196,56 +270,88 @@ export default function AuthScreen() {
             </div>
           </div>
 
-          <div className="field auth-field">
-            <label htmlFor="auth-password">Password</label>
-            <div className="auth-input">
-              <Lock size={16} aria-hidden="true" />
-              <input
-                id="auth-password"
-                type={showPassword ? "text" : "password"}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder={isSignup ? "At least 6 characters" : "Your password"}
-                autoComplete={isSignup ? "new-password" : "current-password"}
-                minLength={6}
-                maxLength={256}
-                required
-                disabled={submitting}
-              />
-              <button
-                type="button"
-                className="auth-eye"
-                onClick={() => setShowPassword((v) => !v)}
-                aria-label={showPassword ? "Hide password" : "Show password"}
-                aria-pressed={showPassword}
-                tabIndex={-1}
-              >
-                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-              </button>
+          {!isForgot && (
+            <div className="field auth-field">
+              <div className="auth-label-row">
+                <label htmlFor="auth-password">Password</label>
+                {!isSignup && (
+                  <button
+                    type="button"
+                    className="auth-link"
+                    onClick={() => switchView("forgot")}
+                    disabled={submitting}
+                  >
+                    Forgot password?
+                  </button>
+                )}
+              </div>
+              <div className="auth-input">
+                <Lock size={16} aria-hidden="true" />
+                <input
+                  id="auth-password"
+                  type={showPassword ? "text" : "password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder={isSignup ? "At least 6 characters" : "Your password"}
+                  autoComplete={isSignup ? "new-password" : "current-password"}
+                  minLength={6}
+                  maxLength={256}
+                  required
+                  disabled={submitting}
+                />
+                <button
+                  type="button"
+                  className="auth-eye"
+                  onClick={() => setShowPassword((v) => !v)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  aria-pressed={showPassword}
+                  tabIndex={-1}
+                >
+                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                </button>
+              </div>
+              {isSignup && (
+                <small className="auth-hint">
+                  Use 6 or more characters. You can confirm your email afterwards if required.
+                </small>
+              )}
             </div>
-            {isSignup && <small className="auth-hint">Use 6 or more characters. You can confirm your email afterwards if required.</small>}
-          </div>
+          )}
 
           <button type="submit" className="btn btn-accent auth-submit" disabled={submitting}>
             {submitting ? (
               <>
-                <Loader2 size={15} className="spin" /> {isSignup ? "Creating account…" : "Signing in…"}
+                <Loader2 size={15} className="spin" />{" "}
+                {isForgot ? "Sending reset link…" : isSignup ? "Creating account…" : "Signing in…"}
               </>
             ) : (
               <>
-                {isSignup ? "Create account" : "Sign in"} <ArrowRight size={15} />
+                {isForgot ? "Send reset link" : isSignup ? "Create account" : "Sign in"} <ArrowRight size={15} />
               </>
             )}
           </button>
         </form>
 
-        <div className="auth-divider" role="separator">
-          <span>or</span>
-        </div>
+        {isForgot ? (
+          <button
+            type="button"
+            className="btn auth-back-btn"
+            onClick={() => switchView("signin")}
+            disabled={submitting}
+          >
+            <ArrowLeft size={15} /> Back to sign in
+          </button>
+        ) : (
+          <>
+            <div className="auth-divider" role="separator">
+              <span>or</span>
+            </div>
 
-        <button type="button" className="btn auth-demo-btn" onClick={auth.enterDemoPreview} disabled={submitting}>
-          <Database size={15} /> Explore the read-only demo
-        </button>
+            <button type="button" className="btn auth-demo-btn" onClick={auth.enterDemoPreview} disabled={submitting}>
+              <Database size={15} /> Explore the read-only demo
+            </button>
+          </>
+        )}
 
         <p className="auth-foot">
           <ShieldCheck size={14} aria-hidden="true" />

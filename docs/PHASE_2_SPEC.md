@@ -1,17 +1,23 @@
 # Phase 2 Specification — Accounts, Collaboration, Connectors & Public Hosting
 
-> **Status: M1 DONE · M2 DONE (Supabase Auth proxy, organisations, RBAC & role-gated UI).**
+> **Status: M1 DONE · M2 DONE · M3 DONE for hosted durability (Supabase Storage mirror, durable
+> GitHub Actions job queue/worker, auth recovery/refresh, health probes & security headers) —
+> container assets (Dockerfile/compose) are NOT built; M4–M7 remain.**
 > RetailPulse Phase 1 (`0d6e7d5`, polished at `b53af2d`, CI added) ships local-only multi-workspace
 > analytics. Phase 2 targets a **$0/month free-tier stack** using **Vercel Hobby** (React SPA + slim
 > Python FastAPI API), **Supabase Free** (Auth + Postgres + Storage), and **GitHub Actions** (heavy
 > ML training jobs). M1 delivered the schema/RLS migration, storage adapter, Vercel config and ML
 > worker workflow; M2 adds server-side RBAC, auth/org endpoints, the sign-in/account UI and the
-> mocked-Supabase auth & RBAC test matrix. M3–M7 remain.
+> mocked-Supabase auth & RBAC test matrix. M3 wires Supabase Storage into the workspace store,
+> moves jobs to Postgres + `workflow_dispatch` with a remote worker (`backend/worker/run_remote_job.py`),
+> adds password reset / email confirmation / refresh-token flows, `/api/healthz` + `/api/readyz`,
+> security headers/CSP and Origin checks. Everything is still verified against mocked/fake Supabase
+> and local runs only — no live Supabase/Vercel project has been provisioned yet.
 
 | | |
 | --- | --- |
-| **Last updated** | 2026-12-29 |
-| **Code baseline** | `main` at `fa3eda7` (Phase 2 M1) + Phase 2 M2 (auth, orgs & RBAC) |
+| **Last updated** | 2026-12-30 |
+| **Code baseline** | `main` at `0737549` (Phase 2 M2) + Phase 2 M3 hosted durability |
 | **Hosting target** | **$0/month free stack:** Vercel Hobby + Supabase Free + GitHub Actions |
 | **Depends on** | [Phase 1 Spec](PHASE_1_SPEC.md) · [Handbook](PROJECT_HANDBOOK.md) · [Runbook](RUNBOOK.md) · [Status](STATUS.md) |
 | **Primary outcome** | RetailPulse becomes safe to host online for free for multiple users/teams: Supabase Auth + Postgres RLS, read-only share links, white-label PDF reports, scheduled data connectors, workspace-level AI config/streaming, durable free-tier ML jobs, and production deployment hardening — while preserving local single-user dev mode and the read-only `demo` workspace |
@@ -90,6 +96,21 @@ M2 implementation uses Supabase Auth for credentials and sessions (no custom pas
 `RP_SESSION_SECRET` / `DATABASE_URL` are stored by the app); the backend verifies each access token
 server-side and uses the service-role key only for PostgREST RBAC/audit lookups.
 
+**M3 session lifecycle & hardening (hosted modes):** login/signup/refresh set an `HttpOnly`
+`sb-access-token` cookie (short-lived) plus an `HttpOnly` `sb-refresh-token` cookie (`Path=/`); the
+frontend replays an API request once after a `401` via `POST /api/auth/refresh` (single-flight), and
+`GET /api/auth/me` also refreshes silently on page reload. `POST /api/auth/forgot-password` and
+`POST /api/auth/resend-confirmation` always return generic messages (no account enumeration);
+`POST /api/auth/reset-password` accepts Supabase recovery session tokens (`access_token` +
+`refresh_token`), PKCE `code`, or `token_hash` + `type`, then updates the password with
+`PUT /auth/v1/user`. Every response carries CSP (`default-src 'self'`, `frame-ancestors 'none'`,
+`connect-src` = self + `RP_ALLOWED_ORIGINS`), `X-Content-Type-Options`, `X-Frame-Options: DENY`,
+`Referrer-Policy`, `Permissions-Policy` and `Cache-Control: no-store` on `/api/`. Unsafe
+cookie-authenticated requests (`POST`/`PUT`/`PATCH`/`DELETE`) with a cross-origin `Origin` header are
+rejected with `403`; requests without an `Origin` header (server-to-server, tests) still pass.
+`GET /api/healthz` returns liveness JSON; `GET /api/readyz` checks auth config, database (when
+required), storage and durable job dispatch, returning `503` when a required dependency is down.
+
 | Mode | Intended use | Auth | CORS / cookies | `/docs` & `/api/assistant/status` |
 | --- | --- | --- | --- | --- |
 | `RP_AUTH_MODE=local` (default) | Single-user local laptop, dev, CI smoke, demos | Disabled — every request is the synthetic local owner (`local-owner`); `/api/auth/*` return that identity without calling Supabase | Phase 1 behaviour: CORS `*`, no cookie needed. Intended for loopback only (not enforced by the app — never expose publicly) | Enabled locally; assistant status keeps local diagnostics |
@@ -140,10 +161,11 @@ calls `require_workspace_role` explicitly.
 *\*Share links never expose raw customer-level CSVs (`customers.csv`, `targets.csv`) unless an org
 admin explicitly enables customer-level sharing.*
 
-**Enforced today (M2):** read endpoints and exports = `viewer`+ (public for `demo`); workspace
-settings (`PATCH /api/workspaces/{id}`), rerun (`POST …/run`), uploads, sample creation and new
-workspaces = `editor`+; delete workspace = `owner` only. Connectors, share links, workspace AI
-config, invitations/member management and ownership transfer are listed for M4–M7 and are not yet
+**Enforced today (M2 + M3):** read endpoints and exports = `viewer`+ (public for `demo`); workspace
+settings (`PATCH /api/workspaces/{id}`), rerun (`POST …/run`), job cancel/retry
+(`POST …/jobs/{job_id}/cancel|retry`), uploads, sample creation and new workspaces = `editor`+;
+delete workspace = `owner` only. Connectors, share links, workspace AI config,
+invitations/member management and ownership transfer are listed for M4–M7 and are not yet
 exposed as endpoints. The frontend mirrors these rules for UX (read-only notices, disabled
 controls, owner-only danger zone) while the backend remains the source of truth.
 
@@ -261,34 +283,46 @@ auth + RBAC (or valid share token for read-only routes).
 
 | Group | Endpoints (representative) |
 | --- | --- |
-| Auth | **Implemented (M2):** `POST /api/auth/login`, `POST /api/auth/signup`, `POST /api/auth/logout`, `GET /api/auth/me` (thin proxies to Supabase Auth `/auth/v1/token`, `/auth/v1/signup`, `/auth/v1/logout`, `/auth/v1/user`; session cookie `sb-access-token`). Planned: `POST /api/auth/forgot-password`, `POST /api/auth/reset-password`, optional `GET /api/auth/oidc/{provider}` |
+| Auth | **Implemented (M2 + M3):** `POST /api/auth/login`, `POST /api/auth/signup`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/refresh`, `POST /api/auth/forgot-password`, `POST /api/auth/resend-confirmation`, `POST /api/auth/reset-password` (thin proxies to Supabase Auth `/auth/v1/token`, `/auth/v1/signup`, `/auth/v1/logout`, `/auth/v1/user`, `/auth/v1/recover`, `/auth/v1/resend`, `/auth/v1/verify`, PKCE `token?grant_type=pkce`; cookies `sb-access-token` + `sb-refresh-token`). Planned: optional `GET /api/auth/oidc/{provider}` |
 | Orgs & members | **Implemented (M2):** `GET /api/orgs` (the caller's organisations with role). Planned: `POST /api/orgs`, `PATCH /api/orgs/{org_id}`, `GET/PATCH /api/orgs/{org_id}/branding`, `GET /api/orgs/{org_id}/members`, `POST /api/orgs/{org_id}/invites`, `POST /api/invites/accept`, `PATCH/DELETE /api/orgs/{org_id}/members/{user_id}` |
 | Share links | `GET/POST /api/workspaces/{id}/shares`, `DELETE /api/workspaces/{id}/shares/{share_id}`, `GET /api/share/{token}/bootstrap`, `POST /api/share/{token}/unlock` |
 | Connectors | `GET/POST /api/workspaces/{id}/connectors`, `POST /api/workspaces/{id}/connectors/test`, `PATCH/DELETE /api/workspaces/{id}/connectors/{cid}`, `POST /api/workspaces/{id}/connectors/{cid}/sync`, `GET /api/workspaces/{id}/connectors/{cid}/runs` |
-| Jobs | Existing `GET /api/workspaces/{id}/jobs[/{job_id}]` + `POST /api/workspaces/{id}/jobs/{job_id}/cancel` |
+| Jobs | **Implemented (M2 + M3):** `GET /api/workspaces/{id}/jobs[/{job_id}]`, `POST /api/workspaces/{id}/jobs/{job_id}/cancel`, `POST /api/workspaces/{id}/jobs/{job_id}/retry`, plus worker-only `POST /api/internal/jobs/callback` (shared-secret header `X-RP-Worker-Token`). Durable mode (`RP_JOB_MODE=github|durable|postgres`) persists jobs/versions in Postgres and dispatches `.github/workflows/train-workspace.yml` via `workflow_dispatch` |
 | AI config & stream | `GET/PUT/DELETE /api/workspaces/{id}/ai-config`, `GET /api/workspaces/{id}/ai-usage`, `POST /api/assistant/stream` |
-| Ops | `GET /api/healthz` (liveness, minimal JSON), `GET /api/readyz` (DB + storage + queue check), `GET /api/orgs/{org_id}/audit` |
+| Ops | **Implemented (M3):** `GET /api/healthz` (liveness, minimal JSON), `GET /api/readyz` (auth + DB + storage + job dispatch check). Planned: `GET /api/orgs/{org_id}/audit` |
 
 ---
 
 ## 8. Public-hosting hardening checklist
 
-- **Transport & headers:** HTTPS enforced at reverse proxy; HSTS, strict CSP, `X-Frame-Options: DENY`
-  (or configurable for approved embeds), `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`
-  on `/s/<token>` pages.
-- **CORS & CSRF:** explicit origin allow-list in `RP_ALLOWED_ORIGINS`; `SameSite=Lax` + CSRF double-submit
-  or custom header check on state-changing cookie-authenticated requests.
-- **Rate limiting:** per-IP + per-user limits on login, password reset, share unlock, upload, PDF
-  generation, and AI chat/stream.
-- **Uploads & logos:** preserve Phase 1 size/row/column caps; add virus/content-type sniffing option;
-  re-encode uploaded brand logos via Pillow; never serve user uploads from the same HTML origin.
-- **Secrets & logs:** never log passwords, session tokens, connector credentials, AI keys, share
-  tokens, or raw order rows. Mask emails in audit summaries if exported.
-- **Containers:** multi-stage non-root `Dockerfile` + `docker-compose.yml` (api, worker, postgres,
-  redis, reverse proxy, minio/local volume), `.dockerignore` excluding `.env`, `data/raw/`,
-  `data/workspaces/`, `.gstack/`, `node_modules/`.
-- **Observability:** structured JSON logs with request IDs, job duration/failure metrics, and error
-  tracking hook (e.g. Sentry DSN optional via env).
+- **Transport & headers (M3 implemented, HSTS at proxy still required):** HTTPS enforced at reverse
+  proxy; HSTS. The API sends a strict CSP (`default-src 'self'; script-src 'self'; style-src 'self'
+  'unsafe-inline'; connect-src 'self' + RP_ALLOWED_ORIGINS; img-src 'self' data: blob:; object-src
+  'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'`), `X-Frame-Options: DENY`,
+  `X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`,
+  `Permissions-Policy`, `Cross-Origin-Opener-Policy: same-origin` and `Cache-Control: no-store` on
+  `/api/`. `vercel.json` carries matching headers for static assets. `Referrer-Policy: no-referrer`
+  on future `/s/<token>` pages is still to do (M4).
+- **CORS & CSRF (M3 implemented):** explicit origin allow-list in `RP_ALLOWED_ORIGINS`; `SameSite=Lax`
+  cookies; unsafe methods (`POST`/`PUT`/`PATCH`/`DELETE`) with a cross-origin `Origin` header are
+  rejected with `403` in hosted modes. A per-session CSRF token/double-submit is still optional
+  hardening (M7).
+- **Rate limiting (not started, M7):** per-IP + per-user limits on login, password reset, share unlock,
+  upload, PDF generation, and AI chat/stream.
+- **Uploads & logos (not started beyond Phase 1 caps, M4/M7):** preserve Phase 1 size/row/column caps;
+  add virus/content-type sniffing option; re-encode uploaded brand logos via Pillow; never serve user
+  uploads from the same HTML origin.
+- **Secrets & logs (partly implemented):** never log passwords, session tokens, connector credentials,
+  AI keys, share tokens, or raw order rows; hosted assistant status and `/docs` are redacted/disabled;
+  audit events are best-effort metadata only. Structured log redaction for worker/connector logs is
+  still to review as those features land.
+- **Containers (not started, M3 remainder):** multi-stage non-root `Dockerfile` + `docker-compose.yml`
+  (api, worker, postgres, redis, reverse proxy, minio/local volume), `.dockerignore` excluding `.env`,
+  `data/raw/`, `data/workspaces/`, `.gstack/`, `node_modules/`. No Docker CLI is available in the
+  current dev environment and the hosted design uses GitHub Actions + Supabase instead.
+- **Observability (M3 partial):** `/api/healthz` liveness and `/api/readyz` readiness (auth, database,
+  storage, durable dispatch) implemented; structured JSON logs with request IDs, job duration/failure
+  metrics, and an error-tracking hook (e.g. optional Sentry DSN) remain for M7.
 
 ---
 
@@ -307,6 +341,19 @@ auth + RBAC (or valid share token for read-only routes).
   blocked customer-PII endpoints/CSVs when `allow_customer_data=false`.
 - **Storage & job tests:** worker retry/backoff, cancellation, duplicate-run rejection, atomic
   version swap on failed connector sync, container restart preserves queued/running state.
+  **Implemented (M3):** `backend/tests/test_phase2_m3.py` runs against the same fake Supabase
+  (Auth + PostgREST + Storage) and covers: hosted workspace publish/hydrate/remote listing and remote
+  object deletion; staged upload publish/hydrate/delete; durable job create → `workflow_dispatch` call
+  → one-active-job conflict → cancel (idempotent, workspace restored) → retry; dispatch-failure
+  marking; stale-job recovery; worker callback shared-secret auth; remote worker success
+  (publishes version + `workspace.json`, prunes deleted objects, updates Postgres job/version rows),
+  failure (keeps previous active version, marks job failed) and cancelled-job skip; forgot-password /
+  resend-confirmation generic responses; reset-password via `token_hash`, PKCE `code`, recovery
+  `access_token`; refresh-cookie `/api/auth/me` refresh, `/api/auth/refresh`, logout clearing both
+  cookies; `/api/healthz`, `/api/readyz` (503 on storage/DB failure when hosted); security headers;
+  Origin CSRF rejection; docs hidden. Total suite: **139 passed** (79 Phase 1 + 6 M1 + 40 M2 + 14 M3).
+  Still missing: live Supabase/Vercel integration tests, container/compose boot test, worker
+  kill-mid-job test against real GitHub Actions, retry/backoff policy beyond single re-dispatch.
 - **Connector tests:** mocked S3 bucket + mocked Shopify API covering pagination, cursor
   idempotency, partial errors, invalid credentials, and schema mismatch.
 - **AI tests:** encrypted key round-trip, never returned in GET responses, SSE streaming chunks +
@@ -325,11 +372,11 @@ auth + RBAC (or valid share token for read-only routes).
 | **M0 — Lock decisions** | Resolve §11 (D1–D8); choose auth, DB, queue, storage, and connector scope | Decisions signed off in this doc |
 | **M1 — DB, migrations & storage adapter** ✅ | Supabase Postgres + RLS migration (`supabase/migrations/0001_phase2_schema.sql`), zero-SDK local/Supabase storage adapter, Vercel config, ML worker workflow | Shipped in `fa3eda7`: schema applies cleanly, storage tests pass, `local` mode intact |
 | **M2 — Auth, orgs & RBAC** ✅ | Supabase Auth proxy (`login`/`signup`/`logout`/`me`) + `HttpOnly` session cookie, org listing & personal-org bootstrap, PostgREST RBAC helpers, `require_editor` / `require_workspace_role` / middleware guard, workspace registration + audit events, CORS allow-list, docs & assistant-status hardening, role-gated frontend (auth screen, account menu, workspace switcher, settings) | Shipped: full role × endpoint matrix passes with mocked Supabase (`test_phase2_m2.py`); `local` mode, demo and Phase 1 suites intact. Invitations, member management, org settings and ownership transfer are deferred to later milestones |
-| **M3 — Durable worker & containers** | Queue + worker container, retries/cancel, `Dockerfile` + `docker-compose.yml`, `/healthz` + `/readyz` | Compose stack boots end-to-end; killing worker mid-job recovers cleanly |
-| **M4 — Share links & white-label PDF** | `/s/<token>` read-only shell, revocation/expiry/passcode, org/workspace branding + logo upload in ReportLab | Share-link security tests pass; branded PDF verified visually |
-| **M5 — Connectors (S3 CSV + Shopify)** | Adapter interface, encrypted creds, cursor sync, cron scheduler, run history UI | Mocked + sandbox sync runs idempotently; failed sync keeps previous version |
-| **M6 — Workspace AI keys, budgets & streaming** | Encrypted per-workspace AI config, usage ledger/caps, SSE streaming UI with abort | Streaming UX verified; key never leaks; quota enforcement tested |
-| **M7 — Hardening, QA & release** | Security headers, rate limits, CSP, Playwright E2E, runbook/backup/restore drills, docs & release | Definition of done (§12) met; staging penetration checklist clear |
+| **M3 — Durable worker & containers** 🟡 **Hosted durability DONE; containers NOT built** | **Done:** Supabase Storage mirror for workspace versions/source/meta/jobs (`backend/app/hosted.py`, `storage.py`, wired into `workspaces.py`/`uploads.py`), durable Postgres job queue + version rows (`db.py`, `jobs.py`, migration `0002_hosted_jobs.sql`), GitHub Actions `workflow_dispatch` + remote worker (`backend/worker/run_remote_job.py`, `.github/workflows/train-workspace.yml`), cancel/retry/startup recovery/worker callback, password reset + email confirmation resend + refresh-token session lifecycle, security headers/CSP + Origin CSRF check, `/api/healthz` + `/api/readyz`, cancel/retry UI, `test_phase2_m3.py` (14 tests). **Remaining:** `Dockerfile` + `docker-compose.yml` + `.dockerignore` (no Docker CLI available locally; locked stack D1–D4 uses Vercel + Supabase + GitHub Actions instead), live Supabase/Vercel provisioning, real worker kill-mid-job drill | Exit criteria partially met: storage hydration/publish, durable dispatch, cancellation, dispatch-failure recovery and stale-job recovery pass against fake Supabase; **compose stack / container boot and live hosted E2E not verified** |
+| **M4 — Share links & white-label PDF** | `/s/<token>` read-only shell, revocation/expiry/passcode, org/workspace branding + logo upload in ReportLab | **Not started.** Share-link security tests pass; branded PDF verified visually |
+| **M5 — Connectors (S3 CSV + Shopify)** | Adapter interface, encrypted creds, cursor sync, cron scheduler, run history UI | **Not started.** Mocked + sandbox sync runs idempotently; failed sync keeps previous version |
+| **M6 — Workspace AI keys, budgets & streaming** | Encrypted per-workspace AI config, usage ledger/caps, SSE streaming UI with abort | **Not started.** Streaming UX verified; key never leaks; quota enforcement tested |
+| **M7 — Hardening, QA & release** | Security headers, rate limits, CSP, Playwright E2E, runbook/backup/restore drills, docs & release | **Not started** (CSP and basic security headers shipped early in M3; rate limits, E2E, live drills and release remain). Definition of done (§12) met; staging penetration checklist clear |
 
 ---
 
@@ -368,3 +415,15 @@ Phase 2 is complete when all of the following are demonstrably true:
    cancel/retry, token caps enforce limits, and UI still hides provider/model names.
 8. **CI & docs updated:** GitHub Actions runs build, tests, migrations, and container build; handbook,
    runbook (auth/DB/backups/key rotation), status, and README reflect Phase 2; release tagged/pushed.
+
+**Status against the definition of done (2026-12-30):**
+1. ✅ local/demo mode tests green (`139 passed`, smoke `24/24`).
+2. 🟡 tenant isolation proven against mocked Supabase (`test_phase2_m2.py`), not yet against live
+   Postgres RLS.
+3. 🟡 auth fail-fast, security headers/CSP, `/docs` restriction and Origin checks implemented;
+   HTTPS/HSTS at the proxy and rate limits are not implemented yet.
+4. 🟡 durable Postgres + GitHub Actions worker, cancellation, stale-job recovery and atomic version
+   publish implemented and tested with fake Supabase; **no Docker Compose stack or live worker drill**.
+5–7. ❌ M4 (share links/branding), M5 (connectors), M6 (workspace AI streaming) not started.
+8. 🟡 CI runs build + 139 tests + smoke; migrations/container build not in CI; docs updated through M3;
+   no release tag.

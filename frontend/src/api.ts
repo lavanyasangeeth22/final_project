@@ -137,6 +137,45 @@ async function parse<T>(res: Response): Promise<T> {
   return (await res.json()) as T;
 }
 
+/* --------------------------------------------------------------------------
+   Hosted session refresh (single-flight)
+   The access cookie is short-lived; when an API call answers 401 we try the
+   refresh cookie once and replay the original request. Auth endpoints are
+   excluded so login/reset failures are never masked or retried.
+   -------------------------------------------------------------------------- */
+let refreshPromise: Promise<boolean> | null = null;
+
+async function tryRefreshSession(): Promise<boolean> {
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
+      try {
+        const res = await fetch(`${API_BASE}/api/auth/refresh`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+          credentials: "include",
+        });
+        return res.ok;
+      } catch {
+        return false;
+      } finally {
+        refreshPromise = null;
+      }
+    })();
+  }
+  return refreshPromise;
+}
+
+async function fetchWithRefresh(url: string, init: RequestInit, allowRefresh: boolean): Promise<Response> {
+  let res = await fetch(url, init);
+  if (res.status === 401 && allowRefresh && !init.signal?.aborted) {
+    if (await tryRefreshSession()) {
+      res = await fetch(url, init);
+    }
+  }
+  return res;
+}
+
 export async function apiRequest<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   const url = `${API_BASE}${scopedPath(path, opts)}`;
   const headers: Record<string, string> = {};
@@ -147,14 +186,18 @@ export async function apiRequest<T>(path: string, opts: RequestOptions = {}): Pr
     headers["Content-Type"] = "application/json";
     body = JSON.stringify(opts.body);
   }
-  const res = await fetch(url, {
-    method: opts.method ?? (opts.body !== undefined || opts.formData ? "POST" : "GET"),
-    headers,
-    body,
-    // Send the HttpOnly session cookie on same-origin and cross-origin (VITE_API_BASE) requests.
-    credentials: "include",
-    signal: opts.signal,
-  });
+  const res = await fetchWithRefresh(
+    url,
+    {
+      method: opts.method ?? (opts.body !== undefined || opts.formData ? "POST" : "GET"),
+      headers,
+      body,
+      // Send the HttpOnly session cookie on same-origin and cross-origin (VITE_API_BASE) requests.
+      credentials: "include",
+      signal: opts.signal,
+    },
+    !path.startsWith("/api/auth/"),
+  );
   return parse<T>(res);
 }
 
@@ -208,12 +251,16 @@ export async function downloadRequest(
 ): Promise<DownloadResult> {
   const url = `${API_BASE}${scopedPath(path, { workspace: opts.workspace })}`;
   const hasBody = opts.body !== undefined;
-  const res = await fetch(url, {
-    method: opts.method ?? (hasBody ? "POST" : "GET"),
-    headers: hasBody ? { "Content-Type": "application/json" } : undefined,
-    body: hasBody ? JSON.stringify(opts.body) : undefined,
-    credentials: "include",
-  });
+  const res = await fetchWithRefresh(
+    url,
+    {
+      method: opts.method ?? (hasBody ? "POST" : "GET"),
+      headers: hasBody ? { "Content-Type": "application/json" } : undefined,
+      body: hasBody ? JSON.stringify(opts.body) : undefined,
+      credentials: "include",
+    },
+    !path.startsWith("/api/auth/"),
+  );
   if (!res.ok) {
     let body: any = null;
     let detail = res.statusText || `Download failed (${res.status})`;
@@ -343,7 +390,7 @@ export async function pollJob(workspaceId: string, jobId: string, signal?: Abort
   // eslint-disable-next-line no-constant-condition
   while (true) {
     const job = await apiGet<import("./types").JobInfo>(path, signal);
-    if (job.state === "succeeded" || job.state === "failed") return job;
+    if (job.state === "succeeded" || job.state === "failed" || job.state === "cancelled") return job;
     await new Promise<void>((resolve, reject) => {
       const t = window.setTimeout(resolve, intervalMs);
       if (signal) {

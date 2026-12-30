@@ -11,11 +11,17 @@ backend is `http://127.0.0.1:8000`.
 
 ```powershell
 Invoke-RestMethod http://127.0.0.1:8000/api/health | ConvertTo-Json -Depth 4
+Invoke-RestMethod http://127.0.0.1:8000/api/healthz | ConvertTo-Json -Depth 4
+Invoke-RestMethod http://127.0.0.1:8000/api/readyz | ConvertTo-Json -Depth 5
 .\.venv\Scripts\python.exe backend\smoke_test.py
 ```
 
 Expected: health `status: "ok"` with all five artifacts `true` and `scored_customers: 5852`; smoke
-test finishes with `All smoke tests passed.` (24 PASS, 0 FAIL).
+test finishes with `All smoke tests passed.` (24 PASS, 0 FAIL). `/api/healthz` returns `{"status":"ok"}`
+(liveness). `/api/readyz` returns `200` with `checks.auth`, `checks.jobs` and (in hosted modes)
+`checks.database`/`checks.storage`; it returns `503` when a required dependency is unreachable, so use
+it as the hosting platform's readiness probe. In `local` mode every check passes with `mode: "local"`
+and the database check is skipped unless hosted auth or durable jobs are enabled.
 
 Optional assistant readiness check without printing provider/model:
 
@@ -190,6 +196,14 @@ Invoke-RestMethod http://127.0.0.1:8000/api/health | ConvertTo-Json -Depth 4
 - `smoke_test.py` accepts an alternate base URL as its first argument:
   `.\.venv\Scripts\python.exe backend\smoke_test.py http://127.0.0.1:8080`.
 - It covers only the core analytics/simulator API, not `/api/assistant/*`.
+- Hosted-mode checks (fake Supabase, no credentials needed): `pytest backend/tests -q` runs the
+  139-test suite including `test_phase2_m2.py` (auth/RBAC matrix) and `test_phase2_m3.py` (Storage
+  mirror, durable jobs/dispatch/cancel/retry, remote worker, auth recovery/refresh, health probes,
+  headers, Origin CSRF, docs hiding). Against a real Supabase project, additionally verify:
+  `/api/readyz` `200`; sign-up → confirmation email; forgot-password email link lands on
+  `/reset-password` and sets a new password; job `POST …/run` creates a Postgres `jobs` row and a
+  GitHub Actions run; the worker publishes a version and updates the job to `succeeded`; cancel
+  restores the previous ready state.
 - Browser QA: verify affected pages at 1440×1000, 1280×720, 1024×900, 768×1000 and 390×844 with
   DevTools console open (expected: no errors, no horizontal page overflow, no clipped tables).
 - Assistant-specific checks: launcher opens/closes, header shows `Grounded in your data` (or
@@ -240,46 +254,88 @@ Invoke-RestMethod http://127.0.0.1:8000/api/health | ConvertTo-Json -Depth 4
 Restore on a new machine: clone → optionally place `.env` securely → `.\run.ps1` → health + smoke.
 If artifacts are missing or you changed pipeline code, rerun `.\pipeline.ps1` and restart.
 
-## 9. Deployment checklist (local/staging; no live hosted deployment yet)
+## 9. Deployment checklist (local/staging; hosted durability code ready, no live deployment yet)
 
-The repo has **GitHub Actions CI** (`.github/workflows/ci.yml`: frontend build, pytest, API smoke
-test) plus Phase 2 M1-M2 hosting config (`api/index.py`, `vercel.json`, Supabase migration and auth
-code), but **no Dockerfile, live Supabase/Vercel deployment or hosted-mode E2E** yet. For a local or
-staging host, treat this as the minimum checklist:
+The repo has **GitHub Actions CI** (`.github/workflows/ci.yml`: frontend build, 139-test pytest suite,
+API smoke test), Phase 2 M1-M3 hosting code (`api/index.py`, `vercel.json`, Supabase migrations
+`0001_phase2_schema.sql` + `0002_hosted_jobs.sql`, auth/RBAC, Storage mirror and durable job worker
+`backend/worker/run_remote_job.py` + `.github/workflows/train-workspace.yml`). There is **no
+Dockerfile/compose file, live Supabase/Vercel deployment or hosted-mode E2E** yet, because no
+Supabase/Vercel/GitHub credentials or CLIs were available in the build environment and no Docker CLI
+exists locally. For a local or staging host, treat this as the minimum checklist:
 
 1. **Never expose `RP_AUTH_MODE=local` (the default) with private data.** Local mode has no
    authentication, CORS `*`, open `/docs` and `/api/assistant/status` reveals a local config path;
    keep it on localhost/VPN only. For any shared host set `RP_AUTH_MODE=supabase` (or `required`),
-   `SUPABASE_URL`, `SUPABASE_ANON_KEY` (plus `SUPABASE_SERVICE_ROLE_KEY` for `required` / RBAC and
-   audit writes), and a comma-separated `RP_ALLOWED_ORIGINS` allow-list. In hosted modes `/docs`,
-   `/redoc` and `/openapi.json` return 404 and assistant status is redacted. Use TLS so the
-   `sb-access-token` cookie is `Secure` (only set `RP_INSECURE_COOKIES=1` for plain-HTTP localhost
-   testing). Hosted mode is verified against mocked/fake Supabase only - validate against a real
-   Supabase project before trusting it with third-party data.
-2. **Build:** run the frontend build, pytest and smoke tests at the commit you deploy; deploy the
-   tracked `frontend/dist` and `backend/artifacts`, `data/processed`.
-3. **Process:** run `python -m uvicorn app.main:app --host 127.0.0.1 --port 8000` from `backend/`
-   under a process manager (e.g. systemd/NSSM/supervisor) behind nginx/Caddy/IIS reverse proxy at
-   the domain root (no subpath/base-path config exists in Vite). One worker is sufficient for local
-   mode; multiple workers share workspace files under `data/workspaces/` but each has its own
-   in-process artifact caches and job registry.
-4. **Files/permissions:** make the app directory and `.env` readable only by the service account;
-   do not expose `.env`, `.git`, `data/raw` or logs via the web server. Uploaded/sample workspace
-   files live under `data/workspaces/` on the host's local disk (the M1 Supabase Storage adapter is
-   not wired into the workspace store yet). Pre-create `.env` if you do not want it auto-created.
-5. **Secrets:** set `AI_*` via process environment or protected `.env`; never bake keys into images
-   or static files. Keep `SUPABASE_SERVICE_ROLE_KEY` server-side only (never in `VITE_*` or tracked
-   files). Rotate on suspected exposure.
-6. **Health/monitoring:** probe `GET /api/health`; watch the server log; alert on non-200 or provider
-   errors (assistant failures do not affect the rest of the dashboard).
-7. **Backups/rollback:** retain previous Git commit/artifact build; roll back by redeploying the
-   prior commit and restarting.
-8. **Privacy/licence:** confirm UCI dataset terms and any uploaded-data obligations before hosting;
+   `SUPABASE_URL`, `SUPABASE_ANON_KEY` (plus `SUPABASE_SERVICE_ROLE_KEY` for `required` / RBAC,
+   Storage mirror and durable jobs), and a comma-separated `RP_ALLOWED_ORIGINS` allow-list. In hosted
+   modes `/docs`, `/redoc` and `/openapi.json` return 404 and assistant status is redacted. Use TLS
+   so the `sb-access-token` and `sb-refresh-token` cookies are `Secure` (only set
+   `RP_INSECURE_COOKIES=1` for plain-HTTP localhost testing). The API sends CSP and security headers
+   on every response and rejects unsafe cookie-authenticated requests with a cross-origin `Origin`
+   header (`403`); HSTS should also be enabled at the reverse proxy/Vercel domain. Hosted mode is
+   verified against mocked/fake Supabase only - validate against a real Supabase project before
+   trusting it with third-party data.
+2. **Supabase provisioning (not yet done for any live project).** Create a Supabase project, run
+   `supabase/migrations/0001_phase2_schema.sql` and then `0002_hosted_jobs.sql` (adds `jobs.error_stage`,
+   `result_json`, `updated_at`, one-active-job partial unique index, state/updated index and
+   `updated_at` triggers), create private Storage buckets `retailpulse-artifacts` and
+   `retailpulse-uploads` (override names with `RP_STORAGE_BUCKET_ARTIFACTS` /
+   `RP_STORAGE_BUCKET_UPLOADS`), and in Supabase Auth configure:
+   - Site URL = app origin; Redirect URLs include `<app-origin>/reset-password` (password recovery)
+     and `<app-origin>/**` (email confirmation);
+   - custom SMTP so recovery/confirmation emails are delivered;
+   - email confirmation setting matching the intended signup flow.
+   Verify RLS policies from `0001` against live Postgres before serving third-party data.
+3. **Vercel provisioning (not yet done).** Import the repo (Vercel Hobby), keep `vercel.json`
+   (build/output `frontend/dist`, `/api/*` rewritten to `api/index.py`, SPA fallback, security
+   headers). Set server-only environment variables: `RP_AUTH_MODE=required` (or `supabase`),
+   `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `RP_STORAGE_MODE=supabase`,
+   `RP_JOB_MODE=github`, `RP_GITHUB_TOKEN` (fine-grained PAT with Actions read/write on the repo),
+   `RP_GITHUB_REPOSITORY=owner/repo`, `RP_GITHUB_REF=main`, `RP_WORKER_SECRET`, and ideally
+   `RP_WORKER_CALLBACK_URL=https://<app-origin>/api/internal/jobs/callback`. Add the same repo as a
+   GitHub Actions secret source: `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `RP_WORKER_SECRET`, and
+   the callback URL as a repository variable/secret used by `.github/workflows/train-workspace.yml`.
+   Configure Vercel's health check against `/api/readyz`. Never put service-role or GitHub tokens in
+   `VITE_*` variables or tracked files. A Vercel serverless function's local filesystem is ephemeral,
+   so `RP_STORAGE_MODE=supabase` is required in hosted deployments: local `data/workspaces/` is only a
+   cache hydrated from Storage.
+4. **Build:** run the frontend build, pytest and smoke tests at the commit you deploy; Vercel serves
+   the tracked `frontend/dist` and the API reads tracked `backend/artifacts` / `data/processed` for the
+   `demo` workspace.
+5. **Process (local/staging host):** run `python -m uvicorn app.main:app --host 127.0.0.1 --port 8000`
+   from `backend/` under a process manager (e.g. systemd/NSSM/supervisor) behind nginx/Caddy/IIS
+   reverse proxy at the domain root (no subpath/base-path config exists in Vite). One worker is
+   sufficient for local mode; multiple workers share workspace files under `data/workspaces/` but
+   each has its own in-process artifact caches and job registry.
+6. **Files/permissions:** make the app directory and `.env` readable only by the service account;
+   do not expose `.env`, `.git`, `data/raw` or logs via the web server. In `RP_STORAGE_MODE=local`
+   (default) uploaded/sample workspace files live under `data/workspaces/`; in hosted mode they are
+   mirrored to Supabase Storage (`workspaces/<id>/…` in the artifacts bucket, `staging/<upload_id>/…`
+   in the uploads bucket) and hydrated on demand. Pre-create `.env` if you do not want it auto-created.
+7. **Secrets:** set `AI_*` via process environment or protected `.env`; never bake keys into images
+   or static files. Keep `SUPABASE_SERVICE_ROLE_KEY`, `RP_GITHUB_TOKEN`, `RP_WORKER_SECRET` and
+   `SUPABASE_ANON_KEY` server-side only (never in `VITE_*` or tracked files). Rotate on suspected
+   exposure. The worker workflow reads its secrets only from GitHub Actions secrets.
+8. **Health/monitoring:** probe `GET /api/healthz` (liveness) and `GET /api/readyz` (readiness:
+   auth config, DB, storage, durable dispatch); watch the server log and the GitHub Actions workflow
+   runs; alert on non-200 or provider errors (assistant failures do not affect the rest of the
+   dashboard). Stale `queued/running/cancelling` jobs are failed by startup/periodic recovery after
+   `RP_JOB_STALE_MINUTES` (default 45).
+9. **Backups/rollback:** retain previous Git commit/artifact build; roll back by redeploying the
+   prior commit and restarting. For hosted data, enable Supabase backups/PITR appropriate to the
+   plan and keep bucket objects versioned/exported before destructive migrations.
+10. **Privacy/licence:** confirm UCI dataset terms and any uploaded-data obligations before hosting;
    keep auth/RBAC/TLS/data-isolation in place before serving third-party customer data. RLS policies
    in `supabase/migrations/0001_phase2_schema.sql` have not been exercised against live Postgres.
-9. **Static hosting alternative:** the React build can be hosted separately only if `VITE_API_BASE`
+11. **Static hosting alternative:** the React build can be hosted separately only if `VITE_API_BASE`
    points at the API and hosted CORS is restricted via `RP_ALLOWED_ORIGINS`; the default supported
-   deployment is same-origin from FastAPI.
+   deployment is same-origin from FastAPI/Vercel.
+12. **Containers (not built):** `Dockerfile` / `docker-compose.yml` / `.dockerignore` remain
+   unbuilt M3 items; the locked stack (D1-D4) uses Vercel + Supabase + GitHub Actions instead. If a
+   self-hosted stack is wanted later, add a multi-stage non-root API image, the worker image, and a
+   compose file with api/worker/postgres/redis/reverse proxy/minio excluding `.env`, `data/raw/`,
+   `data/workspaces/`, `.gstack/` and `node_modules/`.
 
 ## 10. Rollback
 
@@ -305,6 +361,20 @@ staging host, treat this as the minimum checklist:
   logs under `data/workspaces/<id>/`. Staged uploads live under `data/workspaces/staging/` and expire
   automatically. Restarting the server marks any left-over `running`/`queued` jobs as failed so they
   can be retried cleanly. Delete a workspace via the UI Settings modal or `DELETE /api/workspaces/{id}`.
+- **Phase 2 M3 hosted storage & durable jobs:** with `RP_STORAGE_MODE=supabase`, `data/workspaces/` is
+  only a cache; Supabase Storage is the source of truth (`retailpulse-artifacts` bucket for
+  `workspaces/<id>/…`, `retailpulse-uploads` bucket for `staging/<upload_id>/…`). With
+  `RP_JOB_MODE=github` (aliases `durable`, `postgres`), `public.jobs` in Postgres is the queue and
+  `public.workspace_versions` tracks published versions; the API dispatches
+  `.github/workflows/train-workspace.yml` via `workflow_dispatch` and the worker
+  (`backend/worker/run_remote_job.py`) runs the pipeline, mirrors progress to Postgres, polls for
+  cancellation, publishes the version + `workspace.json` back to Storage and updates the job row.
+  Cancel via `POST /api/workspaces/{id}/jobs/{job_id}/cancel` (idempotent) or the JobProgress button;
+  retry failed/cancelled jobs via `POST …/jobs/{job_id}/retry` or the Retry button. A single active
+  job per workspace is enforced by a partial unique index; stale jobs are failed after
+  `RP_JOB_STALE_MINUTES`. Keep `data/workspaces/` backed up in local mode; back up Supabase
+  database + buckets in hosted mode.
 - **Automated backend tests:** install `backend/requirements-dev.txt` (`pytest`, `httpx`) and run
-  `.\.venv\Scripts\python.exe -m pytest backend\tests -q` (125 tests, including the 40-case mocked
-  Supabase auth/RBAC + staged-upload isolation matrix in `backend/tests/test_phase2_m2.py`).
+  `.\.venv\Scripts\python.exe -m pytest backend\tests -q` (139 tests: 79 Phase 1 + 6 M1 + 40 M2
+  mocked-Supabase auth/RBAC matrix in `backend/tests/test_phase2_m2.py` + 14 M3 storage/durable-jobs/
+  worker/auth-recovery/probes/CSRF tests in `backend/tests/test_phase2_m3.py`).

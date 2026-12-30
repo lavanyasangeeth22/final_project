@@ -1,8 +1,9 @@
 import { useState } from "react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
 import Layout, { BrandMark } from "./components/Layout";
 import AuthScreen from "./components/AuthScreen";
+import ResetPasswordScreen from "./components/ResetPasswordScreen";
 import { AuthProvider, useAuth } from "./auth";
 import { WorkspaceProvider } from "./workspace";
 import OverviewPage from "./pages/Overview";
@@ -58,6 +59,11 @@ function AuthSplash({ label, error, onRetry }: { label?: string; error?: string 
 
 function AppGate() {
   const auth = useAuth();
+  const location = useLocation();
+
+  /* Password reset links point here (Supabase recovery redirect); render before the
+     auth gate so the recovery tokens can be exchanged for a session. */
+  if (/^\/(auth\/)?reset-password\/?$/.test(location.pathname)) return <ResetPasswordScreen />;
 
   if (auth.loading) return <AuthSplash label="Checking your session…" />;
   if (auth.loadError) return <AuthSplash error={auth.loadError} onRetry={auth.refresh} />;
