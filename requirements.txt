@@ -1,1 +1,11 @@
--r backend/requirements-vercel.txt
+# Slim API-only dependencies for Vercel Hobby (keeps bundle well under 500 MB).
+# Synced with backend/requirements-vercel.txt (Vercel's parser does not support -r includes).
+fastapi==0.168.5
+pandas==3.1.2
+numpy==2.4.6
+pydantic==2.14.4
+openpyxl==3.1.5
+python-calamine==0.11.0
+pyarrow==27.0.0
+python-multipart==0.0.20
+reportlab==4.5.1
