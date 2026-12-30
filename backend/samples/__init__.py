@@ -62,7 +62,12 @@ def get_sample(sample_id: str) -> dict[str, Any]:
     }
 
 
-def seed_sample(sample_id: str, enqueue: bool = True) -> tuple[dict[str, Any], dict[str, Any]]:
+def seed_sample(
+    sample_id: str,
+    enqueue: bool = True,
+    on_created: Any | None = None,
+    created_by: str | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
     """Normalize a sample and create a new workspace + queued v1 job."""
     import importlib
     import sys
@@ -111,5 +116,6 @@ def seed_sample(sample_id: str, enqueue: bool = True) -> tuple[dict[str, Any], d
         mapping={k: v for k, v in sample["mapping"].items() if v},
         mapping_summary=mapping_summary, canonical=canonical, normalize_report=report,
         extra_source={"sample_id": sample_id}, enqueue=enqueue,
+        on_created=on_created, created_by=created_by,
     )
     return meta, job

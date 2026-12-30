@@ -337,6 +337,8 @@ def _create_workspace_from_canonical(
     normalize_report: dict[str, Any],
     extra_source: dict[str, Any] | None = None,
     enqueue: bool = True,
+    on_created: Any | None = None,
+    created_by: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Persist canonical order lines + normalized report, create the metadata and queue v1."""
     ws_id = ws.new_workspace_id()
@@ -359,8 +361,10 @@ def _create_workspace_from_canonical(
     wdir = ws.workspace_dir(ws_id)
     canonical.to_parquet(wdir / "source" / "normalized.parquet", index=False)
     ws.atomic_write_json(wdir / "source" / "normalize_report.json", normalize_report)
+    if on_created is not None:
+        on_created(meta)
     version = ws.next_version_name(ws_id)
-    job = jobs.create_job(ws_id, version)
+    job = jobs.create_job(ws_id, version, created_by=created_by)
     meta["active_job_id"] = job["id"]
     meta["last_job_id"] = job["id"]
     ws.save_workspace(meta, touch=False)
@@ -385,6 +389,7 @@ def create_workspace_from_upload(
     sheet_name: str | None = None,
     owner_id: str | None = None,
     enqueue: bool = True,
+    on_created: Any | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     sdir = _purge_if_expired(upload_id)
     meta_stage = ws.read_json(sdir / "meta.json")
@@ -442,6 +447,7 @@ def create_workspace_from_upload(
         name=clean_name, kind="uploaded", source=source, config=config,
         mapping=cleaned_mapping, mapping_summary=mapping_summary,
         canonical=canonical, normalize_report=report, enqueue=enqueue,
+        on_created=on_created, created_by=owner_id,
     )
     # The staged original (which may hold unmapped PII columns) is deleted after normalization.
     delete_staging(upload_id)
