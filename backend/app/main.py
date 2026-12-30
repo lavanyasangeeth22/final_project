@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import hashlib
 import hmac
 import os
+import re
+import secrets
 import sys
 import threading
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import quote, urlsplit
@@ -1432,6 +1436,387 @@ def list_orgs(request: Request) -> dict[str, Any]:
         return {"items": auth_mod.db.list_user_orgs(user.id)}
     except auth_mod.db.DatabaseError:
         raise HTTPException(status_code=503, detail="Organisation store is unavailable.") from None
+
+
+# ---------------------------------------------------------------------------
+# Organisation settings, members, invitations & ownership transfer
+# ---------------------------------------------------------------------------
+_INVITE_TTL_DAYS = 7
+_ORG_ADMINS = ("owner", "admin")
+
+
+class OrgCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+
+
+class OrgPatchRequest(BaseModel):
+    name: str | None = Field(default=None, max_length=120)
+
+
+class MemberRoleRequest(BaseModel):
+    # Ownership changes go through /transfer-ownership so an org never accumulates
+    # accidental co-owners and the previous owner is demoted atomically.
+    role: Literal["viewer", "editor", "admin"]
+
+
+class InviteCreateRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    role: Literal["admin", "editor", "viewer"] = "editor"
+
+
+class InviteAcceptRequest(BaseModel):
+    token: str = Field(min_length=8, max_length=256)
+
+
+class TransferOwnershipRequest(BaseModel):
+    user_id: str = Field(min_length=1, max_length=64)
+
+
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc).replace(microsecond=0)
+
+
+def _iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def _hash_invite_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _parse_ts(value: Any) -> datetime | None:
+    """Parse an ISO-8601 timestamp (Postgres ``timestamptz`` or ``...Z``) into UTC."""
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    try:
+        dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _hosted_user(request: Request) -> auth_mod.AuthUser:
+    user = auth_mod.require_user(request)
+    if user.is_local or not auth_mod.auth_enabled():
+        raise HTTPException(status_code=403, detail="Organisation management is only available in hosted deployments.")
+    return user
+
+
+def _org_access(org_id: str, user_id: str, min_role: str = "viewer") -> tuple[dict[str, Any], str]:
+    """Return the caller's membership row + role, raising 404 (non-member) or 403 (too low)."""
+    try:
+        membership = db_mod.get_membership(org_id, user_id)
+    except db_mod.DatabaseError:
+        raise HTTPException(status_code=503, detail="Organisation store is unavailable.") from None
+    if not membership:
+        raise HTTPException(status_code=404, detail="Organisation not found.")
+    role = str(membership.get("role") or "")
+    if auth_mod.ROLE_RANK.get(role, 0) < auth_mod.ROLE_RANK.get(min_role, 99):
+        raise HTTPException(
+            status_code=403,
+            detail=f"This action requires the '{min_role}' role or higher in this organisation (you have '{role}').",
+        )
+    return membership, role
+
+
+def _invite_email_matches(invite: dict[str, Any], user: auth_mod.AuthUser) -> bool:
+    invited = str(invite.get("email") or "").strip().lower()
+    actual = str(user.email or "").strip().lower()
+    return bool(invited and actual and invited == actual)
+
+
+def _invite_state_error(invite: dict[str, Any] | None) -> HTTPException | None:
+    if not invite or invite.get("accepted_at"):
+        return HTTPException(status_code=404, detail="Invitation not found or already used.")
+    expires = _parse_ts(invite.get("expires_at"))
+    if expires is None or expires <= _utc_now():
+        return HTTPException(status_code=410, detail="This invitation has expired.")
+    return None
+
+
+@app.post("/api/orgs", status_code=201)
+def create_org_endpoint(request: Request, req: OrgCreateRequest) -> dict[str, Any]:
+    user = _hosted_user(request)
+    name = req.name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="Organisation name is required.")
+    base = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:40] or "org"
+    slug = f"{base}-{secrets.token_hex(4)}"
+    try:
+        org = db_mod.create_org(name, slug, user.id)
+        db_mod.log_audit_event(str(org["id"]), user.id, "org.create", "organisation", str(org["id"]), {"name": name})
+    except db_mod.DatabaseError:
+        raise HTTPException(status_code=503, detail="Organisation store is unavailable.") from None
+    return {"item": org}
+
+
+@app.patch("/api/orgs/{org_id}")
+def patch_org_endpoint(request: Request, org_id: str, req: OrgPatchRequest) -> dict[str, Any]:
+    user = _hosted_user(request)
+    _, role = _org_access(org_id, user.id, "admin")
+    if req.name is None:
+        raise HTTPException(status_code=422, detail="Nothing to update.")
+    name = req.name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="Organisation name is required.")
+    try:
+        org = db_mod.update_org(org_id, {"name": name})
+        db_mod.log_audit_event(org_id, user.id, "org.update", "organisation", org_id, {"name": name})
+    except db_mod.DatabaseError:
+        raise HTTPException(status_code=503, detail="Organisation store is unavailable.") from None
+    return {"item": {**org, "role": role}}
+
+
+@app.get("/api/orgs/{org_id}/members")
+def list_org_members_endpoint(request: Request, org_id: str) -> dict[str, Any]:
+    user = _hosted_user(request)
+    _, role = _org_access(org_id, user.id, "viewer")
+    try:
+        org = db_mod.get_org(org_id) or {"id": org_id, "name": None, "slug": None}
+        members = db_mod.list_org_members(org_id)
+    except db_mod.DatabaseError:
+        raise HTTPException(status_code=503, detail="Organisation store is unavailable.") from None
+    items = [{**m, "is_self": m.get("user_id") == user.id} for m in members]
+    return {
+        "items": items,
+        "my_role": role,
+        "org": {"id": org.get("id"), "name": org.get("name"), "slug": org.get("slug")},
+    }
+
+
+@app.patch("/api/orgs/{org_id}/members/{member_user_id}")
+def patch_org_member_endpoint(
+    request: Request, org_id: str, member_user_id: str, req: MemberRoleRequest,
+) -> dict[str, Any]:
+    user = _hosted_user(request)
+    _, caller_role = _org_access(org_id, user.id, "admin")
+    if member_user_id == user.id:
+        raise HTTPException(
+            status_code=400,
+            detail="You cannot change your own role. Ask another owner to change it.",
+        )
+    new_role = req.role
+    try:
+        target = db_mod.get_membership(org_id, member_user_id)
+        if not target:
+            raise HTTPException(status_code=404, detail="Member not found.")
+        target_role = str(target.get("role") or "")
+        if caller_role == "admin" and target_role == "owner":
+            raise HTTPException(status_code=403, detail="Only an owner can manage owner roles.")
+        if target_role == new_role:
+            return {
+                "item": {
+                    "org_id": org_id, "user_id": member_user_id, "role": new_role,
+                    "email": db_mod.get_user_email(member_user_id),
+                },
+            }
+        db_mod.update_membership_role(org_id, member_user_id, new_role)
+        db_mod.log_audit_event(
+            org_id, user.id, "member.role_update", "membership", member_user_id,
+            {"from": target_role, "to": new_role},
+        )
+    except db_mod.DatabaseError:
+        raise HTTPException(status_code=503, detail="Organisation store is unavailable.") from None
+    return {
+        "item": {
+            "org_id": org_id, "user_id": member_user_id, "role": new_role,
+            "email": db_mod.get_user_email(member_user_id),
+        },
+    }
+
+
+@app.delete("/api/orgs/{org_id}/members/{member_user_id}", status_code=204)
+def delete_org_member_endpoint(request: Request, org_id: str, member_user_id: str) -> Response:
+    user = _hosted_user(request)
+    _, caller_role = _org_access(org_id, user.id, "admin")
+    if member_user_id == user.id:
+        raise HTTPException(
+            status_code=400,
+            detail="You cannot remove yourself from the organisation. Transfer ownership first or ask another owner.",
+        )
+    try:
+        target = db_mod.get_membership(org_id, member_user_id)
+        if not target:
+            raise HTTPException(status_code=404, detail="Member not found.")
+        target_role = str(target.get("role") or "")
+        if caller_role == "admin" and target_role == "owner":
+            raise HTTPException(status_code=403, detail="Only an owner can remove an owner.")
+        db_mod.remove_membership(org_id, member_user_id)
+        db_mod.log_audit_event(
+            org_id, user.id, "member.remove", "membership", member_user_id, {"role": target_role},
+        )
+    except db_mod.DatabaseError:
+        raise HTTPException(status_code=503, detail="Organisation store is unavailable.") from None
+    return Response(status_code=204)
+
+
+@app.post("/api/orgs/{org_id}/transfer-ownership")
+def transfer_ownership_endpoint(
+    request: Request, org_id: str, req: TransferOwnershipRequest,
+) -> dict[str, Any]:
+    user = _hosted_user(request)
+    _org_access(org_id, user.id, "owner")
+    target_user_id = req.user_id.strip()
+    if target_user_id == user.id:
+        raise HTTPException(status_code=400, detail="You already own this organisation.")
+    try:
+        target = db_mod.get_membership(org_id, target_user_id)
+        if not target:
+            raise HTTPException(status_code=404, detail="Member not found.")
+        if str(target.get("role") or "") == "owner":
+            raise HTTPException(status_code=400, detail="This member is already an owner.")
+        previous_role = db_mod.transfer_ownership(org_id, user.id, target_user_id)
+        db_mod.log_audit_event(
+            org_id, user.id, "ownership.transfer", "membership", target_user_id,
+            {"from": user.id, "to": target_user_id, "previous_role": previous_role},
+        )
+    except db_mod.DatabaseError:
+        raise HTTPException(status_code=503, detail="Organisation store is unavailable.") from None
+    return {"ok": True, "owner_id": target_user_id, "your_role": "admin"}
+
+
+@app.get("/api/orgs/{org_id}/invites")
+def list_org_invites_endpoint(request: Request, org_id: str) -> dict[str, Any]:
+    user = _hosted_user(request)
+    _org_access(org_id, user.id, "admin")
+    try:
+        rows = db_mod.list_pending_invitations(org_id)
+    except db_mod.DatabaseError:
+        raise HTTPException(status_code=503, detail="Organisation store is unavailable.") from None
+    now = _utc_now()
+    items = []
+    for r in rows:
+        exp = _parse_ts(r.get("expires_at"))
+        items.append({
+            "id": r.get("id"), "org_id": r.get("org_id"), "email": r.get("email"),
+            "role": r.get("role"), "expires_at": r.get("expires_at"),
+            "created_at": r.get("created_at"),
+            "expired": exp is None or exp <= now,
+        })
+    return {"items": items}
+
+
+@app.post("/api/orgs/{org_id}/invites", status_code=201)
+def create_org_invite_endpoint(request: Request, org_id: str, req: InviteCreateRequest) -> dict[str, Any]:
+    user = _hosted_user(request)
+    _org_access(org_id, user.id, "admin")
+    email = req.email.strip().lower()
+    if "@" not in email or email.startswith("@") or email.endswith("@") or " " in email:
+        raise HTTPException(status_code=422, detail="Enter a valid email address.")
+    if user.email and email == user.email.strip().lower():
+        raise HTTPException(status_code=400, detail="You cannot invite yourself.")
+    role = req.role
+    now = _utc_now()
+    try:
+        members = db_mod.list_org_members(org_id)
+        if any(str(m.get("email") or "").strip().lower() == email for m in members):
+            raise HTTPException(status_code=409, detail="That email already belongs to a member of this organisation.")
+        for pending in db_mod.list_pending_invitations(org_id):
+            pending_exp = _parse_ts(pending.get("expires_at"))
+            if (
+                str(pending.get("email") or "").strip().lower() == email
+                and pending_exp is not None
+                and pending_exp > now
+            ):
+                raise HTTPException(status_code=409, detail="An invitation is already pending for this email.")
+        token = secrets.token_urlsafe(32)
+        expires_at = _iso(now + timedelta(days=_INVITE_TTL_DAYS))
+        invite = db_mod.create_invitation(org_id, email, role, _hash_invite_token(token), expires_at, user.id)
+        db_mod.log_audit_event(
+            org_id, user.id, "invite.create", "invitation", str(invite.get("id")),
+            {"email": email, "role": role, "expires_at": expires_at},
+        )
+    except db_mod.DatabaseError:
+        raise HTTPException(status_code=503, detail="Organisation store is unavailable.") from None
+    item = {
+        "id": invite.get("id"), "org_id": invite.get("org_id"), "email": invite.get("email"),
+        "role": invite.get("role"), "expires_at": invite.get("expires_at"),
+        "created_at": invite.get("created_at"), "expired": False,
+    }
+    # No invitation email is sent: the inviter shares this single-use link with the invitee,
+    # who opens it after signing in with the matching email address.
+    return {"item": item, "token": token, "accept_path": f"/invite/{token}"}
+
+
+@app.delete("/api/orgs/{org_id}/invites/{invite_id}", status_code=204)
+def delete_org_invite_endpoint(request: Request, org_id: str, invite_id: str) -> Response:
+    user = _hosted_user(request)
+    _org_access(org_id, user.id, "admin")
+    try:
+        invite = db_mod.get_invitation(org_id, invite_id)
+        if not invite:
+            raise HTTPException(status_code=404, detail="Invitation not found.")
+        db_mod.delete_invitation(org_id, invite_id)
+        db_mod.log_audit_event(
+            org_id, user.id, "invite.revoke", "invitation", invite_id,
+            {"email": invite.get("email"), "role": invite.get("role")},
+        )
+    except db_mod.DatabaseError:
+        raise HTTPException(status_code=503, detail="Organisation store is unavailable.") from None
+    return Response(status_code=204)
+
+
+@app.get("/api/invites/{token}")
+def preview_invite_endpoint(request: Request, token: str) -> dict[str, Any]:
+    user = _hosted_user(request)
+    try:
+        invite = db_mod.get_invitation_by_token_hash(_hash_invite_token(token))
+        err = _invite_state_error(invite)
+        if err is not None:
+            raise err
+        if not _invite_email_matches(invite, user):
+            raise HTTPException(status_code=403, detail="This invitation was sent to a different email address.")
+        org_id = str(invite.get("org_id") or "")
+        org = db_mod.get_org(org_id) or {}
+        already_member = bool(db_mod.get_membership(org_id, user.id))
+    except db_mod.DatabaseError:
+        raise HTTPException(status_code=503, detail="Organisation store is unavailable.") from None
+    return {
+        "org": {"id": org_id, "name": org.get("name"), "slug": org.get("slug")},
+        "email": invite.get("email"),
+        "role": invite.get("role"),
+        "expires_at": invite.get("expires_at"),
+        "already_member": already_member,
+        "signed_in_as": user.email,
+    }
+
+
+@app.post("/api/invites/accept")
+def accept_invite_endpoint(request: Request, req: InviteAcceptRequest) -> dict[str, Any]:
+    user = _hosted_user(request)
+    token = req.token.strip()
+    try:
+        invite = db_mod.get_invitation_by_token_hash(_hash_invite_token(token))
+        err = _invite_state_error(invite)
+        if err is not None:
+            raise err
+        if not _invite_email_matches(invite, user):
+            raise HTTPException(status_code=403, detail="This invitation was sent to a different email address.")
+        org_id = str(invite.get("org_id") or "")
+        existing = db_mod.get_membership(org_id, user.id)
+        already_member = existing is not None
+        if existing:
+            role = str(existing.get("role") or "")
+        else:
+            role = str(invite.get("role") or "viewer")
+            db_mod.add_membership(org_id, user.id, role, invited_by=invite.get("created_by"))
+        db_mod.mark_invitation_accepted(str(invite.get("id")))
+        db_mod.log_audit_event(
+            org_id, user.id, "invite.accept", "invitation", str(invite.get("id")),
+            {"email": user.email, "role": role, "already_member": already_member},
+        )
+        org = db_mod.get_org(org_id) or {}
+    except db_mod.DatabaseError:
+        raise HTTPException(status_code=503, detail="Organisation store is unavailable.") from None
+    return {
+        "ok": True,
+        "org": {"id": org_id, "name": org.get("name"), "slug": org.get("slug")},
+        "role": role,
+        "already_member": already_member,
+    }
 
 
 @app.get("/api/auth/me")

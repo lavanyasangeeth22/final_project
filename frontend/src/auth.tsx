@@ -51,6 +51,8 @@ export interface AuthContextValue {
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
   refreshOrgs: () => Promise<OrgMembership[]>;
+  /** Remount the workspace provider so newly joined organisations' workspaces appear. */
+  bumpEpoch: () => void;
   forgotPassword: (email: string) => Promise<{ ok: boolean; message: string }>;
   resendConfirmation: (email: string) => Promise<{ ok: boolean; message: string }>;
   resetPassword: (payload: ResetPasswordPayload) => Promise<AuthResult>;
@@ -209,6 +211,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const enterDemoPreview = useCallback(() => setDemoPreview(true), []);
   const exitDemoPreview = useCallback(() => setDemoPreview(false), []);
+  const bumpEpoch = useCallback(() => setEpoch((n) => n + 1), []);
 
   const authenticated = !!user;
   const authRequired = mode !== "local";
@@ -233,13 +236,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       logout,
       refresh,
       refreshOrgs,
+      bumpEpoch,
       forgotPassword,
       resendConfirmation,
       resetPassword,
     }),
     [
       mode, authRequired, loading, loadError, user, authenticated, orgs, orgsLoading, orgsError, epoch,
-      demoPreview, enterDemoPreview, exitDemoPreview, login, signup, logout, refresh, refreshOrgs,
+      demoPreview, enterDemoPreview, exitDemoPreview, login, signup, logout, refresh, refreshOrgs, bumpEpoch,
       forgotPassword, resendConfirmation, resetPassword,
     ],
   );

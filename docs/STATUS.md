@@ -6,8 +6,8 @@
 | | |
 | --- | --- |
 | **Last updated** | 2026-12-30 |
-| **Code baseline** | `main` at `0737549` (Phase 2 M2) + Phase 2 M3 hosted durability (Supabase Storage mirror, durable GitHub Actions jobs, auth recovery/refresh, health probes & headers) |
-| **Current release** | RetailPulse v1.2 - local multi-workspace analytics + Phase 2 M1-M3 hosted auth, organisations, RBAC and durable hosted storage/jobs |
+| **Code baseline** | `main` at `756dbf9` (Phase 2 M3) + Phase 2 M2 account management (org create/rename, members, invitations, ownership transfer) |
+| **Current release** | RetailPulse v1.2 - local multi-workspace analytics + Phase 2 M1-M3 hosted auth, organisations, account management, RBAC and durable hosted storage/jobs |
 | **Next approved work** | Connect a real Supabase project + Vercel deployment and run a live worker dispatch (needs credentials/CLIs), M3 container assets if still wanted, then Phase 2 M4-M7 (share links & white-label PDF, connectors, workspace AI streaming, hardening/release) |
 
 ## 1. What is going on now (plain English)
@@ -101,20 +101,61 @@ Nothing has been deployed to a real Supabase project or Vercel yet.
   assets.
 - **Not built in M3:** `Dockerfile` / `docker-compose.yml` / `.dockerignore` (no Docker CLI on the
   dev machine and the locked stack uses Vercel + Supabase + GitHub Actions), live
-  Supabase/Vercel provisioning and a real worker dispatch drill. Invitations/member management, org
-  settings/ownership transfer and M4-M7 remain unbuilt.
+  Supabase/Vercel provisioning and a real worker dispatch drill. (Invitations/member management, org
+  settings/ownership transfer shipped in the following account-management commit.)
 
 Verified locally: `backend/tests/test_phase2_m3.py` (14 tests against the same in-memory fake
 Supabase extended with Storage + jobs/versions tables) plus the existing 125 tests = **139 passed**;
 frontend `tsc -b && vite build` succeeds; local-mode smoke test **24/24**. Hosted-mode flows have
 not been run against a live Supabase project or GitHub Actions worker yet.
 
+**Phase 2 M2 account management (this commit - org settings, members, invitations, ownership
+transfer)** is now implemented on top of M2 auth/RBAC while keeping `local` mode the default:
+
+- **Organisation management (`backend/app/db.py`, `main.py`).** `POST /api/orgs` creates an
+  organisation (creator becomes `owner`, unique slug `name-<hex>`); `PATCH /api/orgs/{org_id}`
+  renames/updates `name`/`slug`/`branding_json` (admin+). `GET /api/orgs/{org_id}/members` lists
+  members with emails resolved through the Supabase Admin API (best effort) plus `my_role`.
+  `PATCH /api/orgs/{org_id}/members/{user_id}` changes a role (`viewer|editor|admin` only; assigning
+  `owner` returns `422`); `DELETE` removes a member. Rules: self role change/removal -> `400`; admins
+  act only on non-owners (owner targets -> `403`); editors/viewers -> `403`; non-members / unknown
+  orgs -> `404` (`Organisation not found.`); anonymous -> `401`; `local` mode -> `403`; DB outage ->
+  `503`.
+- **Ownership transfer.** `POST /api/orgs/{org_id}/transfer-ownership` is owner-only; the target
+  must be a member, not the caller and not already owner (`400`). The target is promoted to `owner`
+  and the caller demoted to `admin`; the DB helper rolls the promotion back if the demotion fails.
+- **Invitations.** `GET/POST/DELETE /api/orgs/{org_id}/invites[/{invite_id}]` (admin+) create,
+  list and revoke pending invites; `POST` returns the one-time accept path (`/invite/<token>`).
+  Tokens are `secrets.token_urlsafe(32)`, only the SHA-256 hash is stored, TTL is 7 days, and
+  **no invitation email is sent** - the inviter copies and shares the link. `GET
+  /api/invites/{token}` previews an invite; `POST /api/invites/accept` requires a signed-in user
+  whose email matches the invite (`403` on mismatch), is single-use (replay `404`, expired `410`,
+  tampered `404`) and creates the membership with `invited_by` + `accepted_at`. An existing member
+  accepting keeps their current role and gets `already_member: true`. Invite tokens are hashed and
+  never stored in plain text; audit events are written for every org/member/invite/transfer action
+  (`org.create`, `org.update`, `member.role_update`, `member.remove`, `ownership.transfer`,
+  `invite.create`, `invite.revoke`, `invite.accept`).
+- **Frontend (`OrgSettingsModal.tsx`, `CreateOrgModal.tsx`, `InviteScreen.tsx`, `AccountMenu.tsx`,
+  `App.tsx`, `styles.css`).** The account menu lists each organisation with a Manage button and a
+  "+" button to create a new one; organisation settings shows rename, members with role selects and
+  remove/transfer confirmations, and invitations with a copyable single-use link. `/invite/<token>`
+  renders a standalone invitation card (organisation, invited email, role, expiry, Accept) after
+  sign-in; accepting refreshes the org list and remounts the workspace provider so newly joined
+  workspaces appear immediately. Viewers see a read-only member list. `local` mode renders no
+  account UI and changes nothing.
+
+Verified locally: new `backend/tests/test_phase2_accounts.py` (15 tests) plus all existing tests =
+**154 passed**; frontend `tsc -b && vite build` succeeds; browser QA against a local fake Supabase
+stack covered rename, role change, invite create/copy-link, invite revoke, invite accept via
+`/invite/<token>`, member removal, ownership transfer to an admin and transfer back, and viewer
+read-only view. Live Supabase provisioning/RLS and hosted browser QA remain blocked on credentials.
+
 ## 2. Verified health snapshot (2026-12-30)
 
 | Check | Result |
 | --- | --- |
-| Frontend production build (`npm run build`: `tsc -b && vite build`) | **Pass** - `dist/index.html` (0.91 kB), `assets/index-BjWfh0pI.css` (100.71 kB), `assets/index-B1lx8fUn.js` (909.48 kB) |
-| Backend automated suite (`pytest backend/tests -q`) | **139 passed, 0 failed** (79 Phase 1 + 6 M1 + 40 M2 + 14 M3 tests; upstream Starlette `TestClient` deprecation notice only) |
+| Frontend production build (`npm run build`: `tsc -b && vite build`) | **Pass** - `dist/index.html` (0.91 kB), `assets/index-BOLjnMsF.css` (105.77 kB), `assets/index-DGPIlkIU.js` (930.97 kB) |
+| Backend automated suite (`pytest backend/tests -q`) | **154 passed, 0 failed** (79 Phase 1 + 6 M1 + 40 M2 + 14 M3 + 15 account-management tests; upstream Starlette `TestClient` deprecation notice only) |
 | API smoke test (`backend/smoke_test.py`) | **24 PASS / 0 FAIL** against fresh uvicorn in `local` mode (`demo` parity unchanged); wired into `.github/workflows/ci.yml` |
 | `GET /api/health` (local) | `status: "ok"`, all five demo artifacts `true` |
 | `GET /api/healthz` / `GET /api/readyz` (local) | `200`: `status: "ok"`, jobs/storage checks ok, `mode: "local"` (database check only runs when hosted auth or durable jobs are enabled) |
@@ -123,7 +164,8 @@ not been run against a live Supabase project or GitHub Actions worker yet.
 | M3 hosted flows (fake Supabase, pytest) | Storage publish/hydrate/delete + staging roundtrip, durable run/dispatch/cancel/retry, dispatch failure, stale recovery, callback auth, remote worker success/failure/cancel-skip, forgot/reset/resend/refresh/logout, health/ready + 503, CSP/headers, Origin CSRF, docs hidden - all pass |
 | Browser QA - local mode | `1440x1000` and `390x844`: zero horizontal overflow, zero console errors, topbar tabs fit, no account UI, switcher copy still "saved on this machine" |
 | Browser QA - hosted mode (fake Supabase) | `1440x1000` and `390x844`: auth screen, wrong-password error, sign-up -> personal org, demo preview banner, viewer / editor / admin / owner gating, account menu, owner deletion -> fallback to demo, hosted sample workspace creation + registration, zero overflow / console errors (M2 QA; M3 auth-recovery UI verified by build + local route check, not yet re-run through full hosted browser QA) |
-| Git working tree | M2 commit plus M3 changes on `main` (backend + tests + frontend source + rebuilt `dist` + docs); `data/workspaces/` and `.env` untouched / ignored |
+| Account-management flows (fake Supabase, pytest + browser QA) | Org rename, role change + revert, invite create/copy-link, invite revoke, invite accept via `/invite/<token>` (invitee's org list + workspace list update immediately), member removal, ownership transfer to admin and back, new-organisation creation, viewer read-only settings view (no role selects / remove / transfer / invite form) - all pass |
+| Git working tree | M3 commit (`756dbf9`) plus account-management changes on `main` (backend + tests + frontend source + rebuilt `dist` + docs); `data/workspaces/` and `.env` untouched / ignored |
 
 These are local verification results, not a CI guarantee for hosted mode. `RP_AUTH_MODE=supabase`
 was exercised against the in-repo mocked-Supabase tests and a local fake Supabase server, not a live
@@ -160,6 +202,11 @@ Supabase project.
       (organisations + roles + Sign out), role chips in the workspace switcher, read-only notices and
       disabled edit/rerun/upload controls for viewers, owner-only delete danger zone, hosted-mode
       copy instead of "on this machine" wording.
+- [x] **Phase 2 M2 account-management UI:** organisation settings modal (rename, member list with
+      role selects, remove/transfer confirmations, pending invitations, create invite with copyable
+      single-use link, revoke), create-organisation modal, `/invite/<token>` invitation landing
+      screen (preview, accept, already-member note, error states), account-menu Manage / "New
+      organisation" actions, viewer read-only settings view.
 
 ### Data, models and backend
 
@@ -276,6 +323,33 @@ Supabase project.
 - [ ] Live Supabase/Vercel provisioning, real worker dispatch and hosted browser QA - blocked on
       credentials/CLIs.
 
+### Phase 2 - M2 account management (this commit)
+
+- [x] `backend/app/db.py`: `get_org`, `get_membership`, `get_user_email` (Supabase Admin API, best
+      effort), `list_org_members`, `add_membership`, `update_membership_role`, `remove_membership`,
+      `create_org` (rolls back the org when the owner membership insert fails), `update_org`,
+      `transfer_ownership` (rolls back promotion if demotion fails), `create_invitation`,
+      `list_pending_invitations`, `get_invitation[_by_token_hash]`, `mark_invitation_accepted`,
+      `delete_invitation`.
+- [x] `backend/app/main.py`: `POST /api/orgs`, `PATCH /api/orgs/{org_id}`, `GET
+      /api/orgs/{org_id}/members`, `PATCH|DELETE /api/orgs/{org_id}/members/{user_id}`, `POST
+      /api/orgs/{org_id}/transfer-ownership`, `GET|POST|DELETE /api/orgs/{org_id}/invites[/{invite_id}]`,
+      `GET /api/invites/{token}`, `POST /api/invites/accept`; request models, role/ownership/self
+      guards, SHA-256 invite token hashing, ISO-8601 UTC timestamp parsing (`_parse_ts`), audit
+      events.
+- [x] Frontend: `components/OrgSettingsModal.tsx`, `components/CreateOrgModal.tsx`,
+      `components/InviteScreen.tsx`, `AccountMenu.tsx` Manage/"+" actions + modal mounting,
+      `App.tsx` `/invite/:token` route, `auth.tsx` `bumpEpoch` (remounts `WorkspaceProvider` after
+      joining an org), `api.ts` workspace-independent `/api/invites`, `types.ts` org member/invite
+      types, `styles.css` org-settings/invite styles, rebuilt `frontend/dist`.
+- [x] `backend/tests/test_phase2_accounts.py`: 15 tests covering local-mode 403, anonymous 401,
+      Origin CSRF check, create/rename org, member listing, role hierarchy, member removal, invite
+      create/list/revoke/preview/accept/expired/tampered/existing-member, ownership transfer +
+      rollback on demotion failure, DB outage 503; `FakeSupabase` in `test_phase2_m2.py` extended
+      with the `invitations` table and `/auth/v1/admin/users/{id}`.
+- [x] Browser QA against a local fake Supabase stack for all account-management flows (desktop).
+- [ ] Real hosted-mode browser QA / live RLS check - blocked on Supabase/Vercel credentials.
+
 ### Documentation and QA
 
 - [x] README model results, limitations and setup.
@@ -299,7 +373,7 @@ Supabase project.
 | Phase 2 M5 - connectors (S3 CSV + Shopify) | Not started |
 | Phase 2 M6 - workspace AI keys, budgets & streaming | Not started |
 | Phase 2 M7 - hardening, rate limits, E2E, release | Not started (CSP/basic security headers shipped early in M3; rate limits, Playwright E2E, live backup/restore drills, release tag remain) |
-| Invitations, member management, org settings, ownership transfer | Not built yet (no endpoints; listed in PHASE_2_SPEC §7) |
+| Account management - org create/rename, members, invitations, ownership transfer | **Done** (`154/154` pytest, fake-Supabase browser QA); org deletion not built; invite emails not sent (link is shared manually); live hosted QA blocked on credentials |
 | Real Supabase project + Vercel deployment + live worker dispatch | Not started - blocked on missing Supabase/Vercel/GitHub credentials and CLIs; only mocked/fake Supabase verified locally |
 | Automated frontend tests | Not started |
 | Phase 3 - benchmarks, integrations, public API, monitoring | Not started |
@@ -313,7 +387,10 @@ Supabase project.
 | Role checks live in the backend; the UI only mirrors them | Every private route calls `require_workspace_role` (plus a `?workspace=` middleware guard); frontend flags shape the interface and never grant access |
 | Cross-tenant / unknown workspace -> `404` (`Workspace not found.`) | Prevents leaking whether a workspace ID exists in another organisation |
 | `demo` workspace is public and read-only in every mode | Portfolio showcase and anonymous "Explore the read-only demo" preview keep working without an account |
-| `viewer < editor < admin < owner`; uploads/samples/workspace creation need `editor`+ anywhere | Simple, testable ladder; `owner` alone can delete workspaces; admin currently has no extra workspace-level powers until connectors/invites ship |
+| `viewer < editor < admin < owner`; uploads/samples/workspace creation need `editor`+ anywhere | Simple, testable ladder; `owner` alone can delete workspaces and transfer ownership; admins manage non-owner members, invites and org settings |
+| `PATCH` member role accepts only `viewer|editor|admin`; `owner` moves only via `POST /transfer-ownership` | One explicit, reversible-only-by-new-owner path for ownership; assigning `owner` via PATCH returns `422`; self role change/removal returns `400` |
+| Invitations store only a SHA-256 token hash, expire after 7 days, are single-use, and send no email | Safe token handling with zero email infrastructure; the inviter copies the `/invite/<token>` link; accepting requires being signed in as the invited email; existing members keep their current role (`already_member: true`) |
+| Members' emails are resolved best-effort via the Supabase Admin API | PostgREST cannot read `auth.users`; failure falls back to a short member id and only weakens duplicate-member detection on invite creation |
 | Self-serve signup bootstraps a personal organisation (owner membership) | New users can immediately create workspaces; `ensure_personal_org` rolls back orphan orgs if membership insert fails |
 | Hosted CORS is an explicit allow-list (`RP_ALLOWED_ORIGINS`); empty = same-origin | Safe Vercel same-origin default; `*` retained only in local mode |
 | Hosted `/docs` returns 404 and assistant status exposes only `configured` + `reason` | Reduces attack surface and keeps provider/model names out of hosted clients |
@@ -350,9 +427,14 @@ Supabase project.
   the reset link must redirect to `<app-origin>/reset-password` (the confirmation email link should
   redirect to the app origin). The frontend handles hash (`access_token`) and query (`code`,
   `token_hash`) recovery parameters, but live email links are untested.
-- **Missing account-management features:** invitations, member/role management, org rename/delete
-  and ownership transfer are not built (`ensure_personal_org` on first login is still the only org
-  creation path). Admin role still has no unique powers beyond `editor` until M4-M6.
+- **Account-management limits:** organisation deletion/archiving is not built (create/rename only),
+  invitations send no email (share the `/invite/<token>` link manually), and accepting an invitation
+  requires being signed in with the invited email address (users must sign up/sign in first; the
+  `/invite/<token>` route is preserved through sign-in). Member emails rely on the Supabase Admin
+  API and fall back to an opaque member id when unavailable. Everything account-management is
+  verified against fake Supabase only; live RLS policies for the new writes have not been exercised
+  on a real project. Admin now has real powers (rename org, invite/remove non-owner members, change
+  non-owner roles) in addition to `editor`.
 - **Single retailer demo:** the bundled UCI dataset cannot answer for another store until a
   workspace is created and trained; module availability depends on mapped columns.
 - **Associational models:** elasticity is not causal; targeting is not an uplift model; churn/CLV
@@ -364,7 +446,7 @@ Supabase project.
 - **Assistant support limits:** request body max 40 messages, backend trims history to 16 messages /
   16k chars; provider timeout 75 s; local-mode status still exposes `config_path`, provider and model
   (hosted modes redact to `configured` + `reason`). Assistant endpoints are not in `smoke_test.py`.
-- **Large committed build:** JS bundle ~899 KB (243 KB gzip) triggers Vite's default warning
+- **Large committed build:** JS bundle ~931 KB (251 KB gzip) triggers Vite's default warning
   threshold (raised to 1200 KB in config); consider code-splitting later.
 - **No automated frontend tests yet** (Vitest/RTL or Playwright); UI role gating was verified by
   browser QA.
@@ -381,8 +463,8 @@ Supabase project.
 2. **Containers:** the locked stack (D1–D4) is Vercel + Supabase + GitHub Actions; decide whether
    `Dockerfile`/`docker-compose.yml` are still wanted for local/self-host parity or can be dropped
    from M3 since no Docker CLI is available here.
-3. **Account management scope:** whether invites/member management/org settings/ownership transfer
-   ship before M4, and which roles can grant `owner`.
+3. **Organisation lifecycle:** should owners be able to delete/archive an organisation (and what
+   happens to its workspaces), and are invite emails wanted once SMTP is configured?
 4. **Share links (D6):** default expiry length, passcode requirement, whether any customer-level CSV
    may ever be shared.
 5. **Connectors (D5):** confirm S3/GCS CSV + Shopify first; credentials encryption key management.
@@ -395,7 +477,7 @@ Supabase project.
 # from project root
 git status --short
 git log --oneline -6
-.\.venv\Scripts\python.exe -X utf8 -m pytest backend/tests -q -p no:cacheprovider -W ignore   # 139 tests
+.\.venv\Scripts\python.exe -X utf8 -m pytest backend/tests -q -p no:cacheprovider -W ignore   # 154 tests
 cd frontend; npm run build; cd ..                                                              # rebuilds dist/
 # local mode (default) - start backend then:
 .\.venv\Scripts\python.exe backend\smoke_test.py                                               # 24 checks on :8000

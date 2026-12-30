@@ -57,7 +57,9 @@ workspaces for your own CSV/Excel exports and three synthetic sample datasets (s
 [PHASE_1_SPEC.md](PHASE_1_SPEC.md)). The default `RP_AUTH_MODE=local` / `RP_STORAGE_MODE=local` /
 `RP_JOB_MODE=local` remains single-user without authentication for laptop use, CI and demos. Phase 2
 M2 adds optional hosted mode (`RP_AUTH_MODE=supabase` or `required`): Supabase Auth sign-in,
-organisations, and role-gated workspaces (`viewer < editor < admin < owner`) while the `demo` stays
+organisations, account management (create/rename organisation, member roles and removal, single-use
+hashed invitation links opened at `/invite/<token>` with no automatic email, owner-only ownership
+transfer) and role-gated workspaces (`viewer < editor < admin < owner`) while the `demo` stays
 public and read-only. M3 adds password reset/confirmation resend/refresh-cookie auto-refresh, a
 Supabase Storage mirror for workspace versions/source/meta and staged uploads
 (`RP_STORAGE_MODE=supabase`), and a durable Postgres job queue + GitHub Actions worker
@@ -73,10 +75,11 @@ checks. Hosted mode has been verified against mocked/fake Supabase only, not a l
 - Not a live-deployed multi-tenant service yet: hosted auth/RBAC code exists, but no real Supabase
   project or Vercel deployment has been connected. `RP_AUTH_MODE=local` has no authentication, open
   CORS and Swagger `/docs`, so never expose it publicly with private data.
-- Not complete on collaboration/connectors yet: invitations, member management, org settings,
-  ownership transfer, share links, connectors and per-workspace AI config/streaming are later Phase 2
-  milestones; Docker container assets are not built (hosted durability uses Supabase Storage + GitHub
-  Actions instead).
+- Not complete on collaboration/connectors yet: organisation deletion, share links, connectors and
+  per-workspace AI config/streaming are later Phase 2 milestones (account management - org
+  create/rename, members, invite links, ownership transfer - is built and covered by fake-Supabase
+  tests + browser QA); invitations do not send email (share the link manually); Docker container
+  assets are not built (hosted durability uses Supabase Storage + GitHub Actions instead).
 
 ---
 
@@ -91,16 +94,17 @@ Live, dated detail lives in [STATUS.md](STATUS.md); this is the summary at the d
 | Pricing/Promo and Campaign Targeting simulators | **Shipped**; smoke-checked |
 | Customer explorer (filter/search/sort/drawer) | **Shipped**; smoke- and browser-checked |
 | Pulse AI assistant (bring-your-own-key, `.env`, multiple providers) | **Shipped**; mock + live verified. UI hides provider/model names and shows a readiness status only. Redesigned navy ribbon-`P` mark. |
-| API smoke test | **24/24 passing** (`backend/smoke_test.py`) + **139/139** `pytest backend/tests` passing |
+| API smoke test | **24/24 passing** (`backend/smoke_test.py`) + **154/154** `pytest backend/tests` passing |
 | Bring-your-own-data: uploads, column mapping, workspaces, jobs, exports, samples | **Shipped** (`0d6e7d5`, polished `b53af2d`) - see [PHASE_1_SPEC.md](PHASE_1_SPEC.md) |
 | Phase 2 M1-M2: schema/RLS, storage adapter, Vercel config, ML workflow, hosted auth/orgs/RBAC UI | **Shipped** (`fa3eda7` + `0737549`) - mocked/fake Supabase verified, no live deployment yet; see [PHASE_2_SPEC.md](PHASE_2_SPEC.md) |
 | Phase 2 M3: Supabase Storage mirror, durable Postgres/GitHub Actions jobs + remote worker, cancel/retry/recovery, forgot/reset/resend/refresh auth, `/api/healthz` + `/api/readyz`, CSP/headers, Origin checks, cancel/retry UI | **Shipped (hosted durability)** - mocked/fake Supabase verified (`test_phase2_m3.py`), no live deployment yet; Docker assets NOT built |
-| Invitations, member management, org settings, ownership transfer, share links, connectors, AI streaming, benchmarks, public API | **Not started** - Phase 2 M4-M7 / Phase 3 |
-| CI/CD, container image, automated frontend tests | **GitHub Actions CI** (frontend build + 139-test pytest + smoke test) exists; no container image, Docker Compose stack or automated frontend tests yet |
+| Account management: org create/rename, member roles/removal, invitation links, ownership transfer, org settings & invite UI | **Shipped** (`test_phase2_accounts.py` 15 tests + fake-Supabase browser QA); org deletion not built; invite emails not sent (manual link); live hosted QA blocked on credentials |
+| Share links, connectors, AI streaming, benchmarks, public API, org deletion | **Not started** - Phase 2 M4-M7 / Phase 3 |
+| CI/CD, container image, automated frontend tests | **GitHub Actions CI** (frontend build + 154-test pytest + smoke test) exists; no container image, Docker Compose stack or automated frontend tests yet |
 
-Latest code change: Phase 2 M3 - Supabase Storage mirror, durable GitHub Actions job queue/worker
-with cancel/retry/recovery, account recovery + refresh-cookie auto-refresh, `/reset-password` UI,
-health probes, security headers/CSP and Origin CSRF checks.
+Latest code change: Phase 2 M2 account management - organisation create/rename, member role changes
+and removal, hashed single-use invitation links (`/invite/<token>`, 7-day expiry, no email sent),
+owner-only ownership transfer, organisation settings / create-organisation / invitation UI.
 
 ---
 
@@ -872,7 +876,7 @@ assistant mock/live checks when `assistant.py`, `.env` handling or the assistant
   `RP_JOB_MODE=local` pipeline jobs run as subprocesses; `RP_JOB_MODE=github` moves the queue to
   Postgres + GitHub Actions `workflow_dispatch`, executing `backend/worker/run_remote_job.py` with
   cancellation polling, version publish/prune and failure preservation of the previous ready version.
-  GitHub Actions CI exists (build + 139 tests + smoke), but there are no container images/Docker
+  GitHub Actions CI exists (build + 154 tests + smoke), but there are no container images/Docker
   Compose stack, live Supabase/Vercel deployment or automated frontend tests yet. Hosted auth/RBAC
   and durability have been exercised against mocked/fake Supabase only, not a live Supabase project,
   Vercel deployment or real GitHub Actions worker run.

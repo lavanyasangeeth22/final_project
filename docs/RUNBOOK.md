@@ -197,13 +197,29 @@ Invoke-RestMethod http://127.0.0.1:8000/api/health | ConvertTo-Json -Depth 4
   `.\.venv\Scripts\python.exe backend\smoke_test.py http://127.0.0.1:8080`.
 - It covers only the core analytics/simulator API, not `/api/assistant/*`.
 - Hosted-mode checks (fake Supabase, no credentials needed): `pytest backend/tests -q` runs the
-  139-test suite including `test_phase2_m2.py` (auth/RBAC matrix) and `test_phase2_m3.py` (Storage
+  154-test suite including `test_phase2_m2.py` (auth/RBAC matrix), `test_phase2_m3.py` (Storage
   mirror, durable jobs/dispatch/cancel/retry, remote worker, auth recovery/refresh, health probes,
-  headers, Origin CSRF, docs hiding). Against a real Supabase project, additionally verify:
+  headers, Origin CSRF, docs hiding) and `test_phase2_accounts.py` (org create/rename, member roles
+  and removal, invitations create/list/revoke/preview/accept/expired/tampered, ownership transfer +
+  rollback, local-mode 403, DB outage 503). Against a real Supabase project, additionally verify:
   `/api/readyz` `200`; sign-up → confirmation email; forgot-password email link lands on
   `/reset-password` and sets a new password; job `POST …/run` creates a Postgres `jobs` row and a
   GitHub Actions run; the worker publishes a version and updates the job to `succeeded`; cancel
-  restores the previous ready state.
+  restores the previous ready state. Account management in a hosted environment:
+  - `POST /api/orgs` creates an org (creator is `owner`); the account menu "+" button does the same
+    from the UI.
+  - Account menu → Manage (organisation settings) renames the org, changes roles, removes members,
+    creates/copies/revokes invite links and transfers ownership. Owners see Transfer/Remove on every
+    other member; admins only on non-owner members; viewers get a read-only member list.
+  - Invitations do **not** send email: copy the `/invite/<token>` link shown after creating it and
+    give it to the invitee. They must sign in (or sign up) as the invited email first, then open the
+    link and choose **Accept invitation**. The link is single-use, expires after 7 days, returns
+    `403` for a different signed-in email, `404` for a revoked/tampered/replayed token and `410`
+    when expired. Accepting an invite to an org the user already belongs to keeps their existing
+    role and reports `already_member: true`.
+  - Ownership transfer is owner-only and demotes the caller to `admin`; only the new owner can
+    transfer it back. The `owner` role cannot be assigned through the member role select (`422`).
+  - In `local` mode all org-management endpoints return `403` and no account UI is rendered.
 - Browser QA: verify affected pages at 1440×1000, 1280×720, 1024×900, 768×1000 and 390×844 with
   DevTools console open (expected: no errors, no horizontal page overflow, no clipped tables).
 - Assistant-specific checks: launcher opens/closes, header shows `Grounded in your data` (or
@@ -256,10 +272,10 @@ If artifacts are missing or you changed pipeline code, rerun `.\pipeline.ps1` an
 
 ## 9. Deployment checklist (local/staging; hosted durability code ready, no live deployment yet)
 
-The repo has **GitHub Actions CI** (`.github/workflows/ci.yml`: frontend build, 139-test pytest suite,
+The repo has **GitHub Actions CI** (`.github/workflows/ci.yml`: frontend build, 154-test pytest suite,
 API smoke test), Phase 2 M1-M3 hosting code (`api/index.py`, `vercel.json`, Supabase migrations
-`0001_phase2_schema.sql` + `0002_hosted_jobs.sql`, auth/RBAC, Storage mirror and durable job worker
-`backend/worker/run_remote_job.py` + `.github/workflows/train-workspace.yml`). There is **no
+`0001_phase2_schema.sql` + `0002_hosted_jobs.sql`, auth/RBAC, account management, Storage mirror and
+durable job worker `backend/worker/run_remote_job.py` + `.github/workflows/train-workspace.yml`). There is **no
 Dockerfile/compose file, live Supabase/Vercel deployment or hosted-mode E2E** yet, because no
 Supabase/Vercel/GitHub credentials or CLIs were available in the build environment and no Docker CLI
 exists locally. For a local or staging host, treat this as the minimum checklist:
@@ -375,6 +391,20 @@ exists locally. For a local or staging host, treat this as the minimum checklist
   `RP_JOB_STALE_MINUTES`. Keep `data/workspaces/` backed up in local mode; back up Supabase
   database + buckets in hosted mode.
 - **Automated backend tests:** install `backend/requirements-dev.txt` (`pytest`, `httpx`) and run
-  `.\.venv\Scripts\python.exe -m pytest backend\tests -q` (139 tests: 79 Phase 1 + 6 M1 + 40 M2
+  `.\.venv\Scripts\python.exe -m pytest backend\tests -q` (154 tests: 79 Phase 1 + 6 M1 + 40 M2
   mocked-Supabase auth/RBAC matrix in `backend/tests/test_phase2_m2.py` + 14 M3 storage/durable-jobs/
-  worker/auth-recovery/probes/CSRF tests in `backend/tests/test_phase2_m3.py`).
+  worker/auth-recovery/probes/CSRF tests in `backend/tests/test_phase2_m3.py` + 15 account-management
+  tests in `backend/tests/test_phase2_accounts.py`).
+- **Account management & invitations:** organisation settings live behind the account menu's Manage
+  button (`OrgSettingsModal.tsx`), organisation creation behind the "+" button
+  (`CreateOrgModal.tsx`), and invite links open the standalone `/invite/<token>` route
+  (`InviteScreen.tsx`). Endpoints: `POST /api/orgs`, `PATCH /api/orgs/{org_id}`, `GET
+  /api/orgs/{org_id}/members`, `PATCH|DELETE /api/orgs/{org_id}/members/{user_id}`, `POST
+  /api/orgs/{org_id}/transfer-ownership`, `GET|POST|DELETE /api/orgs/{org_id}/invites[/{invite_id}]`,
+  `GET /api/invites/{token}`, `POST /api/invites/accept`. Invite tokens are stored only as SHA-256
+  hashes (7-day TTL) and no email is sent - share the copied link manually. Accepting requires being
+  signed in as the invited email; replays return `404`, expired invites `410`, wrong email `403`.
+  Assigning `owner` via `PATCH` is rejected (`422`); ownership only moves through the owner-only
+  transfer endpoint (caller is demoted to `admin`, with rollback if the demotion fails). The
+  `FakeSupabase` fixture in `test_phase2_m2.py` includes `invitations` and the Admin API user lookup
+  used to resolve member emails.

@@ -13,9 +13,9 @@ React (Vite + TypeScript + Recharts) dashboard.
 > tracks what is done and what is next, the [Runbook](docs/RUNBOOK.md) covers operations and
 > troubleshooting, the [Phase 1 Specification](docs/PHASE_1_SPEC.md) documents the shipped
 > bring-your-own-data upgrade, and the [Phase 2 Specification](docs/PHASE_2_SPEC.md) covers the
-> hosted stack (M1-M3 shipped: schema/RLS, storage adapter, auth, organisations and RBAC plus
-> Supabase Storage mirror, durable GitHub Actions jobs, account recovery/refresh, health probes and
-> security headers; Docker assets and M4-M7 still pending).
+> hosted stack (M1-M3 shipped: schema/RLS, storage adapter, auth, organisations, account management
+> and RBAC plus Supabase Storage mirror, durable GitHub Actions jobs, account recovery/refresh,
+> health probes and security headers; Docker assets and M4-M7 still pending).
 
 ---
 
@@ -100,7 +100,12 @@ Supabase Auth through `/api/auth/login|signup|logout|me|refresh|forgot-password|
 with `HttpOnly` `sb-access-token` and `sb-refresh-token` cookies (auto-refreshed once on `401`), a
 sign-in/create-account/forgot-password screen, a `/reset-password` page for recovery links, an
 account menu listing organisations and roles, and backend-enforced role checks
-(`viewer < editor < admin < owner`) on every private workspace route. The bundled `demo` stays
+(`viewer < editor < admin < owner`) on every private workspace route. Account management:
+organisations can be created from the account menu and managed in organisation settings (rename,
+member list with role change/removal, pending invitations, create/revoke invite link, owner-only
+ownership transfer); invite links are single-use, stored only as SHA-256 hashes, expire after 7 days
+and open the `/invite/<token>` page (no invitation email is sent - copy and share the link; the
+invitee signs in with the invited email to accept). The bundled `demo` stays
 publicly readable and immutable; other-organisation workspaces return 404. Setting
 `RP_STORAGE_MODE=supabase` mirrors workspace versions/source/meta and staged uploads to Supabase
 Storage and hydrates them lazily; setting `RP_JOB_MODE=github` (aliases `durable`, `postgres`) moves
@@ -108,7 +113,7 @@ jobs to Postgres + GitHub Actions `workflow_dispatch`, executed by
 `backend/worker/run_remote_job.py`, with cancel/retry and stale-job recovery. `/api/healthz`,
 `/api/readyz`, CSP/security headers and cross-origin unsafe-request checks are live. Everything
 hosted is verified against fake Supabase only - no live Supabase/Vercel project is provisioned yet.
-Docker assets, invitations, share links, connectors, AI streaming and rate limits are later
+Docker assets, organisation deletion, share links, connectors, AI streaming and rate limits are later
 milestones - see [docs/PHASE_2_SPEC.md](docs/PHASE_2_SPEC.md).
 
 | Workspace switcher | Upload & column mapping |
@@ -461,6 +466,16 @@ Project_retailpulse/
 | POST | `/api/auth/resend-confirmation` | Resend the Supabase Auth sign-up confirmation email (generic response) |
 | POST | `/api/auth/reset-password` | Complete a recovery link (`access_token`+`refresh_token`, PKCE `code`, or `token_hash`+`type`) and set the new password |
 | GET | `/api/orgs` | List the caller's organisations with their role (hosted modes; `local` returns the local org) |
+| POST | `/api/orgs` | Create an organisation; the caller becomes its `owner` (hosted modes; `local` returns `403`) |
+| PATCH | `/api/orgs/{org_id}` | Rename/update an organisation (`admin`+; `local` returns `403`) |
+| GET | `/api/orgs/{org_id}/members` | List members with roles and resolved emails plus `my_role` (any member) |
+| PATCH | `/api/orgs/{org_id}/members/{user_id}` | Change a member's role to `viewer`, `editor` or `admin` (`admin`+ on non-owners; `owner` is `422`; self-change `400`) |
+| DELETE | `/api/orgs/{org_id}/members/{user_id}` | Remove a member (`admin`+ on non-owners; self-removal `400`) |
+| POST | `/api/orgs/{org_id}/transfer-ownership` | Owner-only transfer: target becomes `owner`, caller becomes `admin` |
+| GET / POST | `/api/orgs/{org_id}/invites` | List pending invitations / create one (returns the single-use `/invite/<token>` path; `admin`+) |
+| DELETE | `/api/orgs/{org_id}/invites/{invite_id}` | Revoke a pending invitation (`admin`+) |
+| GET | `/api/invites/{token}` | Preview an invitation (organisation, email, role, expiry); `404` unknown/tampered, `410` expired |
+| POST | `/api/invites/accept` | Accept an invitation as the signed-in matching email; single-use; existing members keep their role (`already_member: true`) |
 | GET | `/api/overview` | KPIs, monthly/weekly series, categories, countries, weekdays, hours, top products |
 | GET | `/api/forecast?series=Total` | Forecast artifact, optionally filtered to one series |
 | GET | `/api/segments` | K-Means segmentation (profiles + scatter points) |
@@ -495,26 +510,33 @@ Project_retailpulse/
 ## 6. QA and verification
 
 - **Automated backend tests:** `pytest backend/tests -q` (with `backend/requirements-dev.txt`) —
-  **139 passed, 0 failed**: 79 Phase 1 tests (normalization, config/thresholds, pipeline preparation,
+  **154 passed, 0 failed**: 79 Phase 1 tests (normalization, config/thresholds, pipeline preparation,
   synthetic samples, workspace CRUD/isolation, exports, demo parity), 6 Phase 2 M1 storage/worker
   tests, 40 Phase 2 M2 mocked-Supabase auth/RBAC matrix tests (every read route for each role,
   anonymous 401s, cross-tenant 404s, role thresholds, owner-scoped staged uploads, demo
-  public-readonly, DB 503s, docs/status redaction, session revocation, `required` alias), and 14
+  public-readonly, DB 503s, docs/status redaction, session revocation, `required` alias), 14
   Phase 2 M3 tests (Storage publish/hydrate/remote listing/delete + staging, durable job
   dispatch/conflict/cancel/retry, dispatch failure, stale recovery, callback secret, remote worker
   success/failure/cancelled-skip, forgot/reset/resend/refresh/logout, healthz/readyz, security
-  headers, Origin CSRF, docs hidden).
+  headers, Origin CSRF, docs hidden), and 15 account-management tests (org create/rename, member
+  listing, role hierarchy, removal, invitation create/list/revoke/preview/accept/expired/tampered/
+  existing-member, ownership transfer + rollback, local-mode 403, DB outage 503).
 - **API smoke test:** `backend/smoke_test.py` — **24/24 checks pass** (all demo endpoints, invalid
   inputs return 400, missing customer 404, pricing discounts reduce profit at 35% margin, optimizer
   uplift positive, price increases handled, targeting math consistent, unknown categories/segments rejected).
-- **Frontend build:** `tsc -b && vite build` passes with no type errors (`index-BjWfh0pI.css` 100.71 kB,
-  `index-B1lx8fUn.js` 909.48 kB; gzip JS ~246 kB).
+- **Frontend build:** `tsc -b && vite build` passes with no type errors (`index-BOLjnMsF.css` 105.77 kB,
+  `index-DGPIlkIU.js` 930.97 kB; gzip JS ~251 kB).
 - **Browser QA:** every page verified in headless Chromium at 1440×1000, 1280×720, 1024×900,
   768×1000 and 390×844 — **zero console errors**, no horizontal page overflow, no clipped topbar tabs.
 - **Phase 2 M2 browser QA:** local mode (`1440×1000`, `390×844`) unchanged with no account UI; hosted
   mode against a local fake Supabase stack verified sign-in error, sign-up -> personal org, read-only
   demo preview, viewer/editor/admin/owner gating, account menu, owner-only workspace deletion,
   hosted sample creation and mobile layout with zero console errors and zero overflow.
+- **Account-management browser QA (fake Supabase):** organisation rename, member role change + revert,
+  invite create/copy-link, invite revoke, inviting a new member and accepting the link at
+  `/invite/<token>` (new org + workspaces visible immediately), member removal, ownership transfer
+  to an admin and back, creating a new organisation from the account menu, and the viewer read-only
+  organisation settings view (no role selects, remove/transfer buttons or invite form).
 - **Recent QA fix:** hiding `.range-pill` at `≤1560px`, hiding `.live-pill` at `≤1360px`, tightening
   `.top-tab` padding at `≤1560px`, and shortening the `ready_with_warnings` topbar pill to
   `Some modules limited` resolved desktop tab clipping after adding the workspace switcher and `Report` button.
@@ -567,14 +589,16 @@ Project_retailpulse/
   dashboard, but a model can still misread or omit details, and hand calculations for hypothetical
   price or campaign scenarios are estimates. Treat replies as decision support and check the source
   page before acting.
-- **Hosted auth/RBAC and M3 durability are staging-ready code, not a live service.** Supabase Auth
-  verification, org roles, audit hooks, Supabase Storage mirroring, durable Postgres jobs, the
-  GitHub Actions worker and auth recovery/refresh were tested against in-memory mocks and a local
-  fake Supabase (Auth + PostgREST + Storage) stack, not a real Supabase/Vercel project or a real
-  GitHub Actions dispatch; RLS policies and migrations `0001`/`0002` have not run on live Postgres,
-  Storage buckets and Auth redirect/SMTP settings are not provisioned, and recovery emails are
-  untested end-to-end. Invitations/member management/share links/connectors/Docker assets are not
-  built yet. `RP_AUTH_MODE=local` has no auth and must not be exposed publicly.
+- **Hosted auth/RBAC, account management and M3 durability are staging-ready code, not a live
+  service.** Supabase Auth verification, org roles, account management (org create/rename, member
+  roles/removal, invitations, ownership transfer), audit hooks, Supabase Storage mirroring, durable
+  Postgres jobs, the GitHub Actions worker and auth recovery/refresh were tested against in-memory
+  mocks and a local fake Supabase (Auth + PostgREST + Storage) stack, not a real Supabase/Vercel
+  project or a real GitHub Actions dispatch; RLS policies and migrations `0001`/`0002` have not run
+  on live Postgres, Storage buckets and Auth redirect/SMTP settings are not provisioned, and
+  recovery emails are untested end-to-end. Invitations send no email (share the `/invite/<token>`
+  link manually), organisation deletion is not built, and share links/connectors/Docker assets are
+  not built yet. `RP_AUTH_MODE=local` has no auth and must not be exposed publicly.
 - **GDPR/ethics:** customer IDs are anonymised integers from the public dataset; no personal data is used.
 
 ---

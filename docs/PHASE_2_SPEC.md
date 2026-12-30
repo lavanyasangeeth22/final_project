@@ -1,14 +1,18 @@
 # Phase 2 Specification — Accounts, Collaboration, Connectors & Public Hosting
 
-> **Status: M1 DONE · M2 DONE · M3 DONE for hosted durability (Supabase Storage mirror, durable
-> GitHub Actions job queue/worker, auth recovery/refresh, health probes & security headers) —
-> container assets (Dockerfile/compose) are NOT built; M4–M7 remain.**
+> **Status: M1 DONE · M2 DONE including account management (org create/rename, members, invitations,
+> ownership transfer) · M3 DONE for hosted durability (Supabase Storage mirror, durable GitHub Actions
+> job queue/worker, auth recovery/refresh, health probes & security headers) — container assets
+> (Dockerfile/compose) are NOT built; M4–M7 remain.**
 > RetailPulse Phase 1 (`0d6e7d5`, polished at `b53af2d`, CI added) ships local-only multi-workspace
 > analytics. Phase 2 targets a **$0/month free-tier stack** using **Vercel Hobby** (React SPA + slim
 > Python FastAPI API), **Supabase Free** (Auth + Postgres + Storage), and **GitHub Actions** (heavy
 > ML training jobs). M1 delivered the schema/RLS migration, storage adapter, Vercel config and ML
 > worker workflow; M2 adds server-side RBAC, auth/org endpoints, the sign-in/account UI and the
-> mocked-Supabase auth & RBAC test matrix. M3 wires Supabase Storage into the workspace store,
+> mocked-Supabase auth & RBAC test matrix. M2 account management adds organisation create/rename,
+> member listing with role changes/removal, hashed single-use invitations (`/invite/<token>`,
+> 7-day expiry, no automatic email) and owner-only ownership transfer, plus the organisation
+> settings / create-organisation / invitation UI. M3 wires Supabase Storage into the workspace store,
 > moves jobs to Postgres + `workflow_dispatch` with a remote worker (`backend/worker/run_remote_job.py`),
 > adds password reset / email confirmation / refresh-token flows, `/api/healthz` + `/api/readyz`,
 > security headers/CSP and Origin checks. Everything is still verified against mocked/fake Supabase
@@ -17,7 +21,7 @@
 | | |
 | --- | --- |
 | **Last updated** | 2026-12-30 |
-| **Code baseline** | `main` at `0737549` (Phase 2 M2) + Phase 2 M3 hosted durability |
+| **Code baseline** | `main` at `756dbf9` (Phase 2 M3) + Phase 2 M2 account management |
 | **Hosting target** | **$0/month free stack:** Vercel Hobby + Supabase Free + GitHub Actions |
 | **Depends on** | [Phase 1 Spec](PHASE_1_SPEC.md) · [Handbook](PROJECT_HANDBOOK.md) · [Runbook](RUNBOOK.md) · [Status](STATUS.md) |
 | **Primary outcome** | RetailPulse becomes safe to host online for free for multiple users/teams: Supabase Auth + Postgres RLS, read-only share links, white-label PDF reports, scheduled data connectors, workspace-level AI config/streaming, durable free-tier ML jobs, and production deployment hardening — while preserving local single-user dev mode and the read-only `demo` workspace |
@@ -161,13 +165,20 @@ calls `require_workspace_role` explicitly.
 *\*Share links never expose raw customer-level CSVs (`customers.csv`, `targets.csv`) unless an org
 admin explicitly enables customer-level sharing.*
 
-**Enforced today (M2 + M3):** read endpoints and exports = `viewer`+ (public for `demo`); workspace
-settings (`PATCH /api/workspaces/{id}`), rerun (`POST …/run`), job cancel/retry
+**Enforced today (M2 + M3 + account management):** read endpoints and exports = `viewer`+ (public for
+`demo`); workspace settings (`PATCH /api/workspaces/{id}`), rerun (`POST …/run`), job cancel/retry
 (`POST …/jobs/{job_id}/cancel|retry`), uploads, sample creation and new workspaces = `editor`+;
-delete workspace = `owner` only. Connectors, share links, workspace AI config,
-invitations/member management and ownership transfer are listed for M4–M7 and are not yet
-exposed as endpoints. The frontend mirrors these rules for UX (read-only notices, disabled
-controls, owner-only danger zone) while the backend remains the source of truth.
+delete workspace = `owner` only. Account management (in `supabase`/`required` modes only; `local`
+returns `403`): create organisation (any signed-in user, becomes `owner`), rename organisation /
+org settings = `admin`+; list members = any member; invite/list/revoke invitations, change
+non-owner roles, remove non-owner members = `admin`+; admins cannot modify or remove an `owner` and
+nobody can change their own role or remove themselves (`400`); the `owner` role is only moved with
+owner-only `POST /api/orgs/{org_id}/transfer-ownership` (target promoted, caller demoted to
+`admin`); assigning `owner` through `PATCH` returns `422`. Acceptance of an invitation requires a
+signed-in user whose email matches the invite. Connectors, share links and workspace AI config are
+listed for M4–M7 and are not yet exposed as endpoints. The frontend mirrors these rules for UX
+(read-only notices, disabled controls, owner-only danger zone, read-only org settings for viewers,
+hidden owner controls for admins) while the backend remains the source of truth.
 
 ---
 
@@ -284,7 +295,7 @@ auth + RBAC (or valid share token for read-only routes).
 | Group | Endpoints (representative) |
 | --- | --- |
 | Auth | **Implemented (M2 + M3):** `POST /api/auth/login`, `POST /api/auth/signup`, `POST /api/auth/logout`, `GET /api/auth/me`, `POST /api/auth/refresh`, `POST /api/auth/forgot-password`, `POST /api/auth/resend-confirmation`, `POST /api/auth/reset-password` (thin proxies to Supabase Auth `/auth/v1/token`, `/auth/v1/signup`, `/auth/v1/logout`, `/auth/v1/user`, `/auth/v1/recover`, `/auth/v1/resend`, `/auth/v1/verify`, PKCE `token?grant_type=pkce`; cookies `sb-access-token` + `sb-refresh-token`). Planned: optional `GET /api/auth/oidc/{provider}` |
-| Orgs & members | **Implemented (M2):** `GET /api/orgs` (the caller's organisations with role). Planned: `POST /api/orgs`, `PATCH /api/orgs/{org_id}`, `GET/PATCH /api/orgs/{org_id}/branding`, `GET /api/orgs/{org_id}/members`, `POST /api/orgs/{org_id}/invites`, `POST /api/invites/accept`, `PATCH/DELETE /api/orgs/{org_id}/members/{user_id}` |
+| Orgs & members | **Implemented (M2 + account management):** `GET /api/orgs`, `POST /api/orgs` (201, creator becomes `owner`), `PATCH /api/orgs/{org_id}` (rename; `admin`+), `GET /api/orgs/{org_id}/members` (members + `my_role`, emails resolved via Supabase Admin API best-effort), `PATCH /api/orgs/{org_id}/members/{user_id}` (`viewer|editor|admin` only; `owner` -> 422), `DELETE /api/orgs/{org_id}/members/{user_id}`, `POST /api/orgs/{org_id}/transfer-ownership` (owner only), `GET|POST /api/orgs/{org_id}/invites`, `DELETE /api/orgs/{org_id}/invites/{invite_id}`, `GET /api/invites/{token}` (preview), `POST /api/invites/accept`. Tokens are `secrets.token_urlsafe(32)`; only the SHA-256 hash is stored; 7-day TTL; no invitation email is sent (share the returned `/invite/<token>` path). Planned: `GET/PATCH /api/orgs/{org_id}/branding` (M4), `GET /api/orgs/{org_id}/audit` (M7), organisation deletion |
 | Share links | `GET/POST /api/workspaces/{id}/shares`, `DELETE /api/workspaces/{id}/shares/{share_id}`, `GET /api/share/{token}/bootstrap`, `POST /api/share/{token}/unlock` |
 | Connectors | `GET/POST /api/workspaces/{id}/connectors`, `POST /api/workspaces/{id}/connectors/test`, `PATCH/DELETE /api/workspaces/{id}/connectors/{cid}`, `POST /api/workspaces/{id}/connectors/{cid}/sync`, `GET /api/workspaces/{id}/connectors/{cid}/runs` |
 | Jobs | **Implemented (M2 + M3):** `GET /api/workspaces/{id}/jobs[/{job_id}]`, `POST /api/workspaces/{id}/jobs/{job_id}/cancel`, `POST /api/workspaces/{id}/jobs/{job_id}/retry`, plus worker-only `POST /api/internal/jobs/callback` (shared-secret header `X-RP-Worker-Token`). Durable mode (`RP_JOB_MODE=github|durable|postgres`) persists jobs/versions in Postgres and dispatches `.github/workflows/train-workspace.yml` via `workflow_dispatch` |
@@ -351,9 +362,20 @@ auth + RBAC (or valid share token for read-only routes).
   resend-confirmation generic responses; reset-password via `token_hash`, PKCE `code`, recovery
   `access_token`; refresh-cookie `/api/auth/me` refresh, `/api/auth/refresh`, logout clearing both
   cookies; `/api/healthz`, `/api/readyz` (503 on storage/DB failure when hosted); security headers;
-  Origin CSRF rejection; docs hidden. Total suite: **139 passed** (79 Phase 1 + 6 M1 + 40 M2 + 14 M3).
+  Origin CSRF rejection; docs hidden.
+- **Account-management tests (implemented):** `backend/tests/test_phase2_accounts.py` adds 15 tests
+  against the extended fake Supabase (now with `invitations` and the Admin API user lookup):
+  local-mode `403`, anonymous `401`, Origin CSRF rejection, organisation create/rename, member list,
+  role hierarchy (`admin` vs owner targets, self-change `400`, `owner` via PATCH `422`), member
+  removal, invite create/list/revoke, invite preview, accept (new member + existing member keeps
+  role), expired invite `410`, tampered/replayed token `404`, wrong-email `403`, ownership transfer
+  plus rollback when the demotion fails, and DB-outage `503`. Total suite: **154 passed** (79 Phase 1
+  + 6 M1 + 40 M2 + 14 M3 + 15 account-management).
   Still missing: live Supabase/Vercel integration tests, container/compose boot test, worker
-  kill-mid-job test against real GitHub Actions, retry/backoff policy beyond single re-dispatch.
+  kill-mid-job test against real GitHub Actions, retry/backoff policy beyond single re-dispatch,
+  automated frontend tests (account-management UI was verified by browser QA against a fake
+  Supabase stack: rename, role change, invite create/copy-link/revoke/accept via `/invite/<token>`,
+  member removal, ownership transfer to an admin and back, viewer read-only view).
 - **Connector tests:** mocked S3 bucket + mocked Shopify API covering pagination, cursor
   idempotency, partial errors, invalid credentials, and schema mismatch.
 - **AI tests:** encrypted key round-trip, never returned in GET responses, SSE streaming chunks +
@@ -371,7 +393,7 @@ auth + RBAC (or valid share token for read-only routes).
 | --- | --- | --- |
 | **M0 — Lock decisions** | Resolve §11 (D1–D8); choose auth, DB, queue, storage, and connector scope | Decisions signed off in this doc |
 | **M1 — DB, migrations & storage adapter** ✅ | Supabase Postgres + RLS migration (`supabase/migrations/0001_phase2_schema.sql`), zero-SDK local/Supabase storage adapter, Vercel config, ML worker workflow | Shipped in `fa3eda7`: schema applies cleanly, storage tests pass, `local` mode intact |
-| **M2 — Auth, orgs & RBAC** ✅ | Supabase Auth proxy (`login`/`signup`/`logout`/`me`) + `HttpOnly` session cookie, org listing & personal-org bootstrap, PostgREST RBAC helpers, `require_editor` / `require_workspace_role` / middleware guard, workspace registration + audit events, CORS allow-list, docs & assistant-status hardening, role-gated frontend (auth screen, account menu, workspace switcher, settings) | Shipped: full role × endpoint matrix passes with mocked Supabase (`test_phase2_m2.py`); `local` mode, demo and Phase 1 suites intact. Invitations, member management, org settings and ownership transfer are deferred to later milestones |
+| **M2 — Auth, orgs & RBAC** ✅ | Supabase Auth proxy (`login`/`signup`/`logout`/`me`) + `HttpOnly` session cookie, org listing & personal-org bootstrap, PostgREST RBAC helpers, `require_editor` / `require_workspace_role` / middleware guard, workspace registration + audit events, CORS allow-list, docs & assistant-status hardening, role-gated frontend (auth screen, account menu, workspace switcher, settings). **Account management (shipped in the following commit):** org create/rename, member list/role change/removal, hashed single-use invitations with preview/accept/revoke (`/invite/<token>`, no email sent), owner-only ownership transfer, org settings/create-org/invite UI, `test_phase2_accounts.py` (15 tests) and fake-Supabase browser QA. Not built: organisation deletion, invite emails | Shipped: full role × endpoint matrix passes with mocked Supabase (`test_phase2_m2.py`); account-management flows pass in `test_phase2_accounts.py` and fake-Supabase browser QA; `local` mode, demo and Phase 1 suites intact |
 | **M3 — Durable worker & containers** 🟡 **Hosted durability DONE; containers NOT built** | **Done:** Supabase Storage mirror for workspace versions/source/meta/jobs (`backend/app/hosted.py`, `storage.py`, wired into `workspaces.py`/`uploads.py`), durable Postgres job queue + version rows (`db.py`, `jobs.py`, migration `0002_hosted_jobs.sql`), GitHub Actions `workflow_dispatch` + remote worker (`backend/worker/run_remote_job.py`, `.github/workflows/train-workspace.yml`), cancel/retry/startup recovery/worker callback, password reset + email confirmation resend + refresh-token session lifecycle, security headers/CSP + Origin CSRF check, `/api/healthz` + `/api/readyz`, cancel/retry UI, `test_phase2_m3.py` (14 tests). **Remaining:** `Dockerfile` + `docker-compose.yml` + `.dockerignore` (no Docker CLI available locally; locked stack D1–D4 uses Vercel + Supabase + GitHub Actions instead), live Supabase/Vercel provisioning, real worker kill-mid-job drill | Exit criteria partially met: storage hydration/publish, durable dispatch, cancellation, dispatch-failure recovery and stale-job recovery pass against fake Supabase; **compose stack / container boot and live hosted E2E not verified** |
 | **M4 — Share links & white-label PDF** | `/s/<token>` read-only shell, revocation/expiry/passcode, org/workspace branding + logo upload in ReportLab | **Not started.** Share-link security tests pass; branded PDF verified visually |
 | **M5 — Connectors (S3 CSV + Shopify)** | Adapter interface, encrypted creds, cursor sync, cron scheduler, run history UI | **Not started.** Mocked + sandbox sync runs idempotently; failed sync keeps previous version |
@@ -417,13 +439,13 @@ Phase 2 is complete when all of the following are demonstrably true:
    runbook (auth/DB/backups/key rotation), status, and README reflect Phase 2; release tagged/pushed.
 
 **Status against the definition of done (2026-12-30):**
-1. ✅ local/demo mode tests green (`139 passed`, smoke `24/24`).
-2. 🟡 tenant isolation proven against mocked Supabase (`test_phase2_m2.py`), not yet against live
-   Postgres RLS.
+1. ✅ local/demo mode tests green (`154 passed`, smoke `24/24`).
+2. 🟡 tenant isolation proven against mocked Supabase (`test_phase2_m2.py` + `test_phase2_accounts.py`),
+   not yet against live Postgres RLS.
 3. 🟡 auth fail-fast, security headers/CSP, `/docs` restriction and Origin checks implemented;
    HTTPS/HSTS at the proxy and rate limits are not implemented yet.
 4. 🟡 durable Postgres + GitHub Actions worker, cancellation, stale-job recovery and atomic version
    publish implemented and tested with fake Supabase; **no Docker Compose stack or live worker drill**.
 5–7. ❌ M4 (share links/branding), M5 (connectors), M6 (workspace AI streaming) not started.
-8. 🟡 CI runs build + 139 tests + smoke; migrations/container build not in CI; docs updated through M3;
-   no release tag.
+8. 🟡 CI runs build + 154 tests + smoke; migrations/container build not in CI; docs updated through M3
+   and account management; no release tag.

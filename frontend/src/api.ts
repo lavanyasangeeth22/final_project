@@ -92,6 +92,7 @@ function isWorkspaceIndependent(path: string): boolean {
     path.startsWith("/api/samples") ||
     path.startsWith("/api/auth") ||
     path.startsWith("/api/orgs") ||
+    path.startsWith("/api/invites") ||
     path === "/api/workspaces"
   );
 }

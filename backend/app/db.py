@@ -330,6 +330,252 @@ def upsert_workspace_version(
     return found[0] if found else None
 
 
+# ---------------------------------------------------------------------------
+# Organisations, memberships & invitations (Phase 2 account management)
+# ---------------------------------------------------------------------------
+VALID_ORG_ROLES = ("viewer", "editor", "admin", "owner")
+INVITABLE_ROLES = ("admin", "editor", "viewer")
+
+
+def get_org(org_id: str) -> dict[str, Any] | None:
+    rows = rest_request(
+        "GET", "organisations", params={"select": "*", "id": f"eq.{org_id}", "limit": "1"},
+    ) or []
+    return rows[0] if rows else None
+
+
+def get_membership(org_id: str, user_id: str) -> dict[str, Any] | None:
+    rows = rest_request(
+        "GET",
+        "memberships",
+        params={
+            "select": "org_id,user_id,role,invited_by,created_at",
+            "org_id": f"eq.{org_id}",
+            "user_id": f"eq.{user_id}",
+            "limit": "1",
+        },
+    ) or []
+    return rows[0] if rows else None
+
+
+def get_user_email(user_id: str) -> str | None:
+    """Resolve a user's email through the Supabase Auth admin API (best effort)."""
+    cfg = _configured()
+    if cfg is None or not user_id:
+        return None
+    base_url, service_key = cfg
+    req = urllib.request.Request(
+        f"{base_url}/auth/v1/admin/users/{urllib.parse.quote(str(user_id), safe='')}",
+        method="GET",
+        headers={
+            "Authorization": f"Bearer {service_key}",
+            "apikey": service_key,
+            "Accept": "application/json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=8.0) as resp:
+            payload = json.loads(resp.read().decode("utf-8") or "{}")
+        return str(payload.get("email") or "") or None
+    except Exception:  # noqa: BLE001 - member list still works without emails
+        return None
+
+
+def list_org_members(org_id: str) -> list[dict[str, Any]]:
+    rows = rest_request(
+        "GET",
+        "memberships",
+        params={
+            "select": "user_id,role,invited_by,created_at",
+            "org_id": f"eq.{org_id}",
+            "order": "created_at.asc",
+        },
+    ) or []
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        uid = str(row.get("user_id") or "")
+        out.append({
+            "org_id": org_id,
+            "user_id": uid,
+            "role": str(row.get("role") or ""),
+            "invited_by": row.get("invited_by"),
+            "created_at": row.get("created_at"),
+            "email": get_user_email(uid),
+        })
+    return out
+
+
+def add_membership(org_id: str, user_id: str, role: str, invited_by: str | None = None) -> None:
+    rest_request(
+        "POST",
+        "memberships",
+        body={"org_id": org_id, "user_id": user_id, "role": role, "invited_by": invited_by},
+        prefer="return=minimal",
+    )
+
+
+def update_membership_role(org_id: str, user_id: str, role: str) -> dict[str, Any]:
+    rows = rest_request(
+        "PATCH",
+        "memberships",
+        params={"org_id": f"eq.{org_id}", "user_id": f"eq.{user_id}"},
+        body={"role": role},
+        prefer="return=representation",
+    )
+    if not isinstance(rows, list) or not rows:
+        raise DatabaseError("Membership not found.")
+    return rows[0]
+
+
+def remove_membership(org_id: str, user_id: str) -> None:
+    rest_request(
+        "DELETE",
+        "memberships",
+        params={"org_id": f"eq.{org_id}", "user_id": f"eq.{user_id}"},
+        prefer="return=minimal",
+    )
+
+
+def create_org(name: str, slug: str, user_id: str) -> dict[str, Any]:
+    """Create an organisation and make ``user_id`` its owner (rollback on failure)."""
+    created = rest_request(
+        "POST",
+        "organisations",
+        body={"name": name, "slug": slug, "created_by": user_id},
+        prefer="return=representation",
+    ) or []
+    org = created[0] if isinstance(created, list) and created else created
+    if not isinstance(org, dict) or not org.get("id"):
+        raise DatabaseError("Supabase did not return the created organisation.")
+    try:
+        add_membership(str(org["id"]), user_id, "owner", invited_by=user_id)
+    except DatabaseError:
+        try:
+            rest_request("DELETE", "organisations", params={"id": f"eq.{org['id']}"}, prefer="return=minimal")
+        except DatabaseError:
+            pass
+        raise
+    return {**org, "role": "owner"}
+
+
+def update_org(org_id: str, fields: dict[str, Any]) -> dict[str, Any]:
+    allowed = {"name", "slug", "branding_json"}
+    payload = {k: v for k, v in fields.items() if k in allowed and v is not None}
+    if not payload:
+        raise DatabaseError("Nothing to update.")
+    payload["updated_at"] = _now_iso()
+    rows = rest_request(
+        "PATCH",
+        "organisations",
+        params={"id": f"eq.{org_id}"},
+        body=payload,
+        prefer="return=representation",
+    )
+    if not isinstance(rows, list) or not rows:
+        raise DatabaseError("Organisation not found.")
+    return rows[0]
+
+
+def transfer_ownership(org_id: str, from_user_id: str, to_user_id: str) -> str:
+    """Promote ``to_user_id`` to owner and demote the caller to admin.
+
+    PostgREST has no cross-request transactions, so if the demotion fails the promotion is
+    rolled back to the target's previous role.
+    """
+    target = get_membership(org_id, to_user_id)
+    if not target:
+        raise DatabaseError("Member not found.")
+    previous_role = str(target.get("role") or "viewer")
+    update_membership_role(org_id, to_user_id, "owner")
+    try:
+        update_membership_role(org_id, from_user_id, "admin")
+    except DatabaseError:
+        try:
+            update_membership_role(org_id, to_user_id, previous_role)
+        except DatabaseError:
+            pass
+        raise
+    return previous_role
+
+
+def create_invitation(
+    org_id: str,
+    email: str,
+    role: str,
+    token_hash: str,
+    expires_at: str,
+    created_by: str | None,
+) -> dict[str, Any]:
+    rows = rest_request(
+        "POST",
+        "invitations",
+        body={
+            "org_id": org_id,
+            "email": email,
+            "role": role,
+            "token_hash": token_hash,
+            "expires_at": expires_at,
+            "created_by": created_by,
+        },
+        prefer="return=representation",
+    ) or []
+    if isinstance(rows, list) and rows:
+        return rows[0]
+    if isinstance(rows, dict) and rows.get("id"):
+        return rows
+    raise DatabaseError("Supabase did not return the created invitation.")
+
+
+def list_pending_invitations(org_id: str) -> list[dict[str, Any]]:
+    return rest_request(
+        "GET",
+        "invitations",
+        params={
+            "select": "id,org_id,email,role,expires_at,accepted_at,created_by,created_at",
+            "org_id": f"eq.{org_id}",
+            "accepted_at": "is.null",
+            "order": "created_at.desc",
+        },
+    ) or []
+
+
+def get_invitation(org_id: str, invite_id: str) -> dict[str, Any] | None:
+    rows = rest_request(
+        "GET",
+        "invitations",
+        params={"select": "*", "id": f"eq.{invite_id}", "org_id": f"eq.{org_id}", "limit": "1"},
+    ) or []
+    return rows[0] if rows else None
+
+
+def get_invitation_by_token_hash(token_hash: str) -> dict[str, Any] | None:
+    rows = rest_request(
+        "GET",
+        "invitations",
+        params={"select": "*", "token_hash": f"eq.{token_hash}", "limit": "1"},
+    ) or []
+    return rows[0] if rows else None
+
+
+def mark_invitation_accepted(invite_id: str) -> None:
+    rest_request(
+        "PATCH",
+        "invitations",
+        params={"id": f"eq.{invite_id}"},
+        body={"accepted_at": _now_iso()},
+        prefer="return=minimal",
+    )
+
+
+def delete_invitation(org_id: str, invite_id: str) -> None:
+    rest_request(
+        "DELETE",
+        "invitations",
+        params={"id": f"eq.{invite_id}", "org_id": f"eq.{org_id}"},
+        prefer="return=minimal",
+    )
+
+
 def check_db_ready() -> bool:
     rest_request("GET", "organisations", params={"select": "id", "limit": "1"})
     return True

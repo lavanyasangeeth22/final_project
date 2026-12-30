@@ -533,6 +533,41 @@ export interface OrgMembership {
   role: OrgRole | string;
 }
 
+export interface OrgMemberInfo {
+  org_id: string;
+  user_id: string;
+  role: OrgRole | string;
+  email: string | null;
+  invited_by?: string | null;
+  created_at?: string | null;
+  is_self?: boolean;
+}
+
+export interface OrgInviteInfo {
+  id: string;
+  org_id: string;
+  email: string;
+  role: OrgRole | string;
+  expires_at: string | null;
+  created_at?: string | null;
+  expired?: boolean;
+}
+
+export interface OrgInviteCreated {
+  item: OrgInviteInfo;
+  token: string;
+  accept_path: string;
+}
+
+export interface InvitePreview {
+  org: { id: string; name: string | null; slug: string | null };
+  email: string;
+  role: OrgRole | string;
+  expires_at: string | null;
+  already_member: boolean;
+  signed_in_as: string | null;
+}
+
 export interface JobInfo {
   id: string;
   workspace_id?: string;

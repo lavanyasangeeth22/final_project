@@ -4,6 +4,7 @@ import { AlertTriangle, Loader2, RefreshCw } from "lucide-react";
 import Layout, { BrandMark } from "./components/Layout";
 import AuthScreen from "./components/AuthScreen";
 import ResetPasswordScreen from "./components/ResetPasswordScreen";
+import InviteScreen from "./components/InviteScreen";
 import { AuthProvider, useAuth } from "./auth";
 import { WorkspaceProvider } from "./workspace";
 import OverviewPage from "./pages/Overview";
@@ -75,6 +76,7 @@ function AppGate() {
   return (
     <WorkspaceProvider key={`${auth.epoch}:${identity}:${demoMode ? "demo" : "app"}`} readOnlyDemo={demoMode}>
       <Routes>
+        <Route path="/invite/:token" element={<InviteScreen />} />
         <Route element={<Layout />}>
           <Route path="/" element={<OverviewPage />} />
           <Route path="/forecast" element={<ForecastPage />} />

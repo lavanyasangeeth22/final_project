@@ -47,8 +47,8 @@ class FakeSupabase:
         self.users: dict[str, dict] = {}
         self.tokens: dict[str, dict] = {}
         self.tables: dict[str, list[dict]] = {
-            "organisations": [], "memberships": [], "workspaces": [], "audit_events": [],
-            "jobs": [], "workspace_versions": [],
+            "organisations": [], "memberships": [], "invitations": [], "workspaces": [],
+            "audit_events": [], "jobs": [], "workspace_versions": [],
         }
         self.storage: dict[str, dict[str, bytes]] = {}
         self.refresh_tokens: dict[str, str] = {}
@@ -209,6 +209,12 @@ class FakeSupabase:
             raw = {str(k).lower(): str(v) for k, v in req.header_items()}.get("authorization", "")
             self.auth_logouts.append(raw[7:].strip() if raw.lower().startswith("bearer ") else "")
             return FakeResp(b"")
+        if path.startswith("/auth/v1/admin/users/") and method == "GET":
+            uid = urllib.parse.unquote(path[len("/auth/v1/admin/users/"):])
+            user = next((u for u in self.users.values() if u["id"] == uid), None)
+            if not user:
+                raise self._error(req.full_url, 404, {"message": "User not found"})
+            return FakeResp(json.dumps({"id": user["id"], "email": user["email"], "role": "authenticated"}).encode())
         if path == "/auth/v1/recover" and method == "POST":
             return FakeResp(b"{}")
         if path == "/auth/v1/resend" and method == "POST":
@@ -338,6 +344,18 @@ class FakeSupabase:
                 else:
                     rows.append({**(body or {}), "deleted_at": None})
                 return FakeResp(b"")
+            if table == "invitations":
+                existing = next((i for i in rows if i.get("token_hash") == (body or {}).get("token_hash")), None)
+                if existing:
+                    raise self._error("https://example.supabase.co/rest/v1/invitations", 409, {"message": "duplicate token"})
+                invite = {
+                    "id": f"inv-{uuid.uuid4().hex[:8]}",
+                    "accepted_at": None,
+                    "created_at": "2026-01-02T00:00:00Z",
+                    **(body or {}),
+                }
+                rows.append(invite)
+                return FakeResp(json.dumps([dict(invite)] if "return=representation" in prefer else []).encode())
             if table == "audit_events":
                 rows.append({"id": len(rows) + 1, **(body or {})})
                 return FakeResp(b"")
@@ -376,6 +394,9 @@ class FakeSupabase:
                 oid = target[3:]
                 self.tables["organisations"] = [o for o in rows if o["id"] != oid]
                 self.tables["memberships"] = [m for m in self.tables["memberships"] if m["org_id"] != oid]
+                self.tables["invitations"] = [i for i in self.tables["invitations"] if i["org_id"] != oid]
+            else:
+                self.tables[table] = [r for r in rows if not self._matches(r, params)]
             return FakeResp(b"")
         raise self._error("https://example.supabase.co", 405, {"message": "method not allowed"})
 
