@@ -384,6 +384,7 @@ def create_workspace_from_upload(
     date_format: str = "auto",
     sheet_name: str | None = None,
     owner_id: str | None = None,
+    enqueue: bool = True,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     sdir = _purge_if_expired(upload_id)
     meta_stage = ws.read_json(sdir / "meta.json")
@@ -440,7 +441,7 @@ def create_workspace_from_upload(
     ws_id_meta, job = _create_workspace_from_canonical(
         name=clean_name, kind="uploaded", source=source, config=config,
         mapping=cleaned_mapping, mapping_summary=mapping_summary,
-        canonical=canonical, normalize_report=report,
+        canonical=canonical, normalize_report=report, enqueue=enqueue,
     )
     # The staged original (which may hold unmapped PII columns) is deleted after normalization.
     delete_staging(upload_id)

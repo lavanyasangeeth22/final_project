@@ -856,8 +856,14 @@ def create_workspace(request: Request, req: WorkspaceCreateRequest) -> dict[str,
     meta, job = upload_mod.create_workspace_from_upload(
         upload_id=req.upload_id, name=req.name, mapping=req.mapping, config_raw=req.config,
         date_format=req.date_format, sheet_name=req.sheet_name, owner_id=_upload_owner(user),
+        enqueue=False,
     )
     _register_workspace_in_db(user, meta)
+    job_mod.enqueue_job(meta["id"], job["id"])
+    try:
+        job = job_mod.read_job(meta["id"], job["id"])
+    except Exception:  # noqa: BLE001
+        pass
     return {"workspace": _detail(meta["id"]), "job_id": job["id"], "job": job_mod.public_job(job)}
 
 
@@ -880,8 +886,13 @@ def create_sample_workspace(request: Request, sample_id: str) -> dict[str, Any]:
     user = auth_mod.require_editor(request)
     if seed_sample is None or sample_id not in {s["id"] for s in list_samples()}:
         raise ws.WorkspaceNotFound(f"Sample '{sample_id}' was not found.")
-    meta, job = seed_sample(sample_id, enqueue=True)
+    meta, job = seed_sample(sample_id, enqueue=False)
     _register_workspace_in_db(user, meta)
+    job_mod.enqueue_job(meta["id"], job["id"])
+    try:
+        job = job_mod.read_job(meta["id"], job["id"])
+    except Exception:  # noqa: BLE001
+        pass
     return {"workspace": _detail(meta["id"]), "job_id": job["id"], "job": job_mod.public_job(job)}
 
 
