@@ -419,7 +419,6 @@ function PricingTab() {
                     </div>
                   ))}
                 </div>
-                <InfoNote>{res.note}</InfoNote>
               </ChartCard>
             </>
           )}
@@ -583,13 +582,6 @@ function TargetingTab() {
                 <div className="control-label"><span>Gross margin on incremental revenue</span><strong>{margin}%</strong></div>
                 <input type="range" min={1} max={95} step={1} value={margin} onChange={(e) => setMargin(Number(e.target.value))} aria-label="Gross margin on incremental revenue (%)" />
               </div>
-
-              <InfoNote icon={<Calculator size={15} />}>
-                <strong>Campaign math:</strong> incremental revenue = retention lift × predicted CLV (already probability-weighted by churn).
-                Net profit = incremental revenue × (margin − offer discount) − target customers × contact cost. Fully churned
-                customers (churn prob ≥ 100%) are excluded because there is no remaining value to save. Costs are in this
-                workspace&apos;s currency.
-              </InfoNote>
             </div>
           </div>
         </div>
@@ -745,11 +737,6 @@ function TargetingTab() {
                         <div className="compare-row"><span>ROI</span><strong>{pct(res.eligible_all.roi_pct, 0)}</strong></div>
                       </div>
                     </div>
-                    <InfoNote>
-                      {res.eligible_all.customers === res.targeted.customers
-                        ? "No cap is active, so both options are the same. Set a 'Max customers' cap to see the value of prioritising by predicted CLV."
-                        : `Prioritising the top ${num(res.targeted.customers)} customers keeps ${pct((res.targeted.net_incremental_profit / Math.max(res.eligible_all.net_incremental_profit, 1)) * 100, 0)} of the incremental profit while contacting ${pct((res.targeted.customers / Math.max(res.eligible_all.customers, 1)) * 100, 0)} of the audience.`}
-                    </InfoNote>
                   </ChartCard>
                 </>
               )}

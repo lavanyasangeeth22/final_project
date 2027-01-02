@@ -5,13 +5,11 @@ import {
   ArrowLeft,
   ArrowRight,
   CheckCircle2,
-  Database,
   Eye,
   EyeOff,
   Loader2,
   Lock,
   Mail,
-  ShieldCheck,
   UserRound,
 } from "lucide-react";
 import { ApiError } from "../api";
@@ -143,17 +141,10 @@ export default function AuthScreen() {
 
   return (
     <div className="auth-shell">
-      <div className="auth-orb auth-orb-a" aria-hidden="true" />
-      <div className="auth-orb auth-orb-b" aria-hidden="true" />
       <main className="auth-card" aria-labelledby="auth-title">
         <div className="auth-brand">
-          <span className="auth-brand-mark">
-            <AuthBrandMark />
-          </span>
-          <div>
-            <strong>RetailPulse</strong>
-            <span>Retail analytics workspace</span>
-          </div>
+          <strong className="auth-wordmark">RETAILPULSE</strong>
+          <span>Retail analytics workspace</span>
         </div>
 
         <div className="auth-heading">
@@ -348,16 +339,13 @@ export default function AuthScreen() {
             </div>
 
             <button type="button" className="btn auth-demo-btn" onClick={auth.enterDemoPreview} disabled={submitting}>
-              <Database size={15} /> Explore the read-only demo
+              Explore the read-only demo
             </button>
           </>
         )}
 
         <p className="auth-foot">
-          <ShieldCheck size={14} aria-hidden="true" />
-          <span>
-            Workspaces are private to your organisation and governed by your role. The built-in demo is public and read-only.
-          </span>
+          Workspaces are private to your organisation and governed by your role.
         </p>
       </main>
     </div>

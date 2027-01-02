@@ -14,7 +14,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { Boxes, Clock, Globe2, Repeat, ShoppingCart, Sparkles, Users, Wallet } from "lucide-react";
+import { Boxes, Globe2, Repeat, ShoppingCart, Sparkles, Users, Wallet } from "lucide-react";
 import { useApi } from "../api";
 import { useWorkspace } from "../workspace";
 import type { Overview } from "../types";
@@ -41,8 +41,6 @@ export default function OverviewPage() {
   if (!data) return null;
 
   const { kpis } = data;
-  const quality = data.quality ?? ({} as Overview["quality"]);
-  const q = (v: number | undefined | null) => v ?? 0;
 
   const monthly = (data.monthly ?? []).map((m) => ({ ...m, label: monthLabel(m.month) }));
   const weekly = data.weekly_revenue ?? [];
@@ -63,16 +61,6 @@ export default function OverviewPage() {
   const lastMonth = monthly[monthly.length - 1]?.month;
   const weekRange =
     weekly.length > 0 ? `${weekLabel(weekly[0].week)} ${weekly[0].week.slice(0, 4)} – ${weekLabel(weekly[weekly.length - 1].week)} ${weekly[weekly.length - 1].week.slice(0, 4)}` : "";
-
-  const cleaningRows = [
-    { label: "Raw rows", value: q(quality.rows_raw), tone: "neutral" },
-    { label: "Exact duplicates removed", value: -q(quality.duplicates_removed), tone: "minus" },
-    { label: "Returns / cancellations removed", value: -q(quality.cancelled_removed), tone: "minus" },
-    { label: "Invalid dates removed", value: -q(quality.invalid_date_removed), tone: "minus" },
-    { label: "Non-product lines removed", value: -q(quality.non_product_removed), tone: "minus" },
-    { label: "Non-positive quantity / price", value: -(q(quality.nonpositive_qty_removed) + q(quality.nonpositive_price_removed)), tone: "minus" },
-    { label: "Clean transaction lines", value: q(quality.rows_clean), tone: "plus" },
-  ].filter((r) => r.tone !== "minus" || r.value !== 0);
 
   const catMode = ws.detail?.categories_mode;
   const catSub =
@@ -381,7 +369,7 @@ export default function OverviewPage() {
         </ChartCard>
       </section>
 
-      <section className="grid grid-2-1">
+      <section className="grid">
         <ChartCard title="Top products by revenue" subtitle="Product-level revenue across the full period">
           {products.length === 0 ? (
             <EmptyBlock message="No product rows are available for this dataset." />
@@ -421,24 +409,6 @@ export default function OverviewPage() {
             </div>
           )}
         </ChartCard>
-
-        <div className="stack">
-          <ChartCard title="Data quality pipeline" subtitle="Every excluded row is accounted for">
-            <ul className="funnel-list">
-              {cleaningRows.map((r) => (
-                <li key={r.label} className={`funnel-row ${r.tone}`}>
-                  <span>{r.label}</span>
-                  <strong>{r.value < 0 ? `−${num(Math.abs(r.value))}` : num(r.value)}</strong>
-                </li>
-              ))}
-            </ul>
-            <div className="quality-note">
-              <Clock size={14} /> Rows without a customer ID ({num(q(quality.missing_customer_rows_clean))} clean lines,{" "}
-              {pct(q(quality.missing_customer_revenue_share_pct))} of revenue) are kept for revenue analysis but excluded from
-              customer-level models.
-            </div>
-          </ChartCard>
-        </div>
       </section>
     </div>
   );

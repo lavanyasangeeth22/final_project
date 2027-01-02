@@ -10,12 +10,12 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { CheckCircle2, Clock3, Download, GaugeCircle, LineChart, Target } from "lucide-react";
+import { Clock3, Download, GaugeCircle, LineChart, Target } from "lucide-react";
 import { downloadFile, useApi } from "../api";
 import { useWorkspace } from "../workspace";
 import type { Forecast } from "../types";
 import { axisMoney, gbp, gbpCompact, num, pct, weekLabel } from "../format";
-import { ChartCard, ChartTooltip, DownloadButton, EmptyBlock, ErrorBlock, InfoNote, LoadingBlock, StatCard } from "../components/ui";
+import { ChartCard, ChartTooltip, DownloadButton, EmptyBlock, ErrorBlock, LoadingBlock, StatCard } from "../components/ui";
 
 interface ChartPoint {
   week: string;
@@ -120,41 +120,34 @@ export default function ForecastPage() {
 
   return (
     <div className="page">
-      <section className="kpi-grid kpi-grid-5">
+      <section className="kpi-grid kpi-grid-4">
         <StatCard
-          label={`Backtest WMAPE · ${activeName}`}
+          label={`Backtest accuracy · ${activeName}`}
           value={pct(selected.metrics.wmape, 2)}
           icon={<Target size={18} />}
           accent="teal"
-          sub={`Weighted MAPE over ${holdoutWeeks} holdout weeks`}
+          sub={`Error over ${holdoutWeeks} holdout weeks`}
         />
         <StatCard
-          label={`MAE · ${activeName}`}
+          label={`Avg weekly error · ${activeName}`}
           value={gbp(selected.metrics.mae)}
           icon={<GaugeCircle size={18} />}
           accent="indigo"
-          sub={`RMSE ${gbp(selected.metrics.rmse)}`}
+          sub="Mean absolute weekly difference"
         />
         <StatCard
-          label={`Next ${horizon} weeks (point forecast)`}
+          label={`Next ${horizon} weeks (forecast)`}
           value={gbpCompact(futureSum)}
           icon={<LineChart size={18} />}
           accent="sky"
           sub={`${gbpCompact(futureAvg)} average per week`}
         />
         <StatCard
-          label="Selected model"
-          value={data.best_model}
-          icon={<CheckCircle2 size={18} />}
-          accent="amber"
-          sub={`Chosen on holdout WMAPE · ${horizon}-week horizon`}
-        />
-        <StatCard
           label="History"
           value={`${data.n_weeks_history} wks`}
           icon={<Clock3 size={18} />}
           accent="violet"
-          sub={`Backtest: ${holdoutStart} → ${holdoutEnd}`}
+          sub={`Window: ${holdoutStart} → ${holdoutEnd}`}
         />
       </section>
 
@@ -250,44 +243,7 @@ export default function ForecastPage() {
       </ChartCard>
 
       <section className="grid grid-2">
-        <ChartCard title={`Holdout comparison — ${activeName} (${holdoutWeeks} weeks)`} subtitle="All models scored on the same future window; lower is better">
-          <div className="table-wrap">
-            <table className="table">
-              <thead>
-                <tr>
-                  <th>Model</th>
-                  <th className="num">WMAPE</th>
-                  <th className="num">MAE</th>
-                  <th className="num">RMSE</th>
-                  <th className="num">vs best</th>
-                </tr>
-              </thead>
-              <tbody>
-                {comparisonRows.map((r) => {
-                  const isBest = (r.wmape ?? 999) <= bestWmape;
-                  return (
-                    <tr key={r.model} className={isBest ? "row-best" : ""}>
-                      <td className="strong">
-                        {r.model} {isBest && <span className="tag tag-good">best</span>}
-                      </td>
-                      <td className="num strong">{pct(r.wmape ?? 0, 2)}</td>
-                      <td className="num">{gbp(r.mae)}</td>
-                      <td className="num">{gbp(r.rmse)}</td>
-                      <td className="num muted">{(r.wmape ?? 0) <= bestWmape ? "—" : `+${((r.wmape ?? 0) - bestWmape).toFixed(2)} pts`}</td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          <InfoNote>
-            The backtest simulates real deployment: the model that produced these predictions was trained only on weeks up to{" "}
-            <strong>{data.holdout.origin_week}</strong> and scored on the following {holdoutWeeks} weeks ({holdoutStart} → {holdoutEnd}).
-            The future forecast is produced by refitting the same specification on all history.
-          </InfoNote>
-        </ChartCard>
-
-        <ChartCard title={`Next ${horizon} weeks — forecast table`} subtitle={`Point forecast with 80% prediction band for ${activeName}`}>
+        <ChartCard title={`Next ${horizon} weeks — forecast table`} subtitle={`Expected weekly revenue with 80% range for ${activeName}`}>
           {selected.future.length === 0 ? (
             <EmptyBlock message="No future forecast rows are available for this series." />
           ) : (
@@ -323,41 +279,9 @@ export default function ForecastPage() {
               </table>
             </div>
           )}
-          <p className="fine-print">
-            P90 − P10 is the width of the 80% prediction interval in the workspace currency. A wide interval means the model is
-            uncertain about that week — read it as a range rather than a precise number. Calendar quirks in your own data (holidays,
-            closed weeks) show up as unusually wide bands.
-          </p>
-        </ChartCard>
-      </section>
-
-      <section className="grid grid-1-2">
-        <ChartCard title="Forecast drivers" subtitle={`Feature importance for ${activeName} (share of total gain, %)`}>
-          {(data.feature_importance ?? []).length === 0 ? (
-            <EmptyBlock message="No feature importance is available for this forecast." />
-          ) : (
-            <div className="imp-list">
-              {data.feature_importance.map((f, i) => (
-                <div className="imp-row" key={f.feature}>
-                  <span className="imp-rank">{i + 1}</span>
-                  <span className="imp-name">{f.feature}</span>
-                  <div className="imp-track">
-                    <div
-                      className="imp-fill"
-                      style={{
-                        width: `${Math.max(2, (f.importance_pct / Math.max(0.01, data.feature_importance[0].importance_pct)) * 100)}%`,
-                        background: i < 3 ? "linear-gradient(90deg,#3B9181,#3B82F6)" : "rgba(71,52,246,0.8)",
-                      }}
-                    />
-                  </div>
-                  <span className="imp-val">{pct(f.importance_pct, 1)}</span>
-                </div>
-              ))}
-            </div>
-          )}
         </ChartCard>
 
-        <ChartCard title="Accuracy by series" subtitle="Backtest WMAPE (%) of the selected model per series — lower is more accurate">
+        <ChartCard title="Accuracy by category" subtitle="Lower percentage means more accurate predictions">
           {perSeries.length === 0 ? (
             <EmptyBlock message="No per-series accuracy is available." />
           ) : (
@@ -386,11 +310,6 @@ export default function ForecastPage() {
                 ))}
             </div>
           )}
-          <InfoNote>
-            Relative error is typically higher for small or volatile series, where a few orders can swing a week's revenue.
-            Aggregated forecasts stay more stable — read category-level numbers with that in mind. The backtest window contains{" "}
-            {num(holdoutWeeks)} weeks and is scored on the same basis for every model.
-          </InfoNote>
         </ChartCard>
       </section>
     </div>

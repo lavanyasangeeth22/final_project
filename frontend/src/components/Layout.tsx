@@ -1,11 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
+import { useEffect, useMemo, useState } from "react";
+import { NavLink, Outlet, useLocation } from "react-router-dom";
 import {
   AlertTriangle,
   BrainCircuit,
   CalendarRange,
-  CheckCircle2,
-  Database,
   Download,
   Info,
   LayoutDashboard,
@@ -13,13 +11,11 @@ import {
   Menu,
   RefreshCw,
   SlidersHorizontal,
-  Sparkles,
   TrendingUp,
   UserMinus,
   Users,
   X,
 } from "lucide-react";
-import Assistant from "./Assistant";
 import AccountMenu from "./AccountMenu";
 import WorkspaceSwitcher, { stateLabel, stateTone } from "./WorkspaceSwitcher";
 import UploadWizard from "./UploadWizard";
@@ -72,19 +68,12 @@ export default function Layout() {
   const [retrying, setRetrying] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [reportBusy, setReportBusy] = useState(false);
-  const tabsRef = useRef<HTMLElement | null>(null);
   const detail = ws.detail;
 
   useEffect(() => {
     setOpen(false);
     window.scrollTo({ top: 0 });
     setActionError(null);
-    const active = tabsRef.current?.querySelector<HTMLElement>(".top-tab.active");
-    if (active && tabsRef.current) {
-      const strip = tabsRef.current;
-      const left = active.offsetLeft - strip.clientWidth / 2 + active.clientWidth / 2;
-      strip.scrollTo({ left: Math.max(0, left), behavior: "smooth" });
-    }
   }, [loc.pathname]);
 
   /* Auto-dismiss transient notices. */
@@ -232,8 +221,7 @@ export default function Layout() {
           <aside className="rail" aria-label="Primary navigation">
             <div className="rail-top">
               <NavLink to="/" className="rail-logo" aria-label="RetailPulse home" onClick={() => setOpen(false)}>
-                <BrandMark />
-                <span className="rail-brand-name">RetailPulse</span>
+                <span className="rail-brand-wordmark">RETAILPULSE</span>
               </NavLink>
               <button className="rail-close" onClick={() => setOpen(false)} aria-label="Close navigation">
                 <X size={17} />
@@ -255,7 +243,7 @@ export default function Layout() {
                     onClick={() => setOpen(false)}
                   >
                     <span className="rail-icon">
-                      <Icon size={19} strokeWidth={1.9} />
+                      <Icon size={17} strokeWidth={1.6} />
                     </span>
                     <span className="rail-label">{item.label}</span>
                     {off && <span className="rail-off-dot" aria-hidden="true" />}
@@ -265,13 +253,9 @@ export default function Layout() {
             </nav>
 
             <div className="rail-foot">
-              <span className="rail-static" title={`${railName} · ${railSub}`} aria-hidden="true">
-                <Database size={18} strokeWidth={1.9} />
-              </span>
               <div className="rail-meta">
                 <strong title={railName}>{railName}</strong>
                 <span title={railSub}>{railSub}</span>
-                <span>RetailPulse v1.1 · Business Analytics</span>
               </div>
             </div>
           </aside>
@@ -281,35 +265,15 @@ export default function Layout() {
           <div className="main">
             <header className="topbar">
               <button className="menu-btn icon-btn" onClick={() => setOpen(true)} aria-label="Open navigation">
-                <Menu size={19} />
+                <Menu size={18} strokeWidth={1.7} />
               </button>
 
               <WorkspaceSwitcher />
 
-              <nav className="top-tabs" ref={tabsRef} aria-label="Pages">
-                {NAV.map((item) => {
-                  const Icon = item.icon;
-                  const off = readyish && !itemAvailable(item.module);
-                  return (
-                    <NavLink
-                      key={item.to}
-                      to={item.to}
-                      end={item.end}
-                      className={({ isActive }) => `top-tab ${isActive ? "active" : ""} ${off ? "is-off" : ""}`}
-                      title={off ? `${item.label} — not available for this dataset` : item.label}
-                    >
-                      <Icon size={15} strokeWidth={2} />
-                      <span>{item.short}</span>
-                      {off && <i className="top-tab-off" aria-hidden="true" />}
-                    </NavLink>
-                  );
-                })}
-              </nav>
-
               <div className="topbar-right">
                 {rangeLabel && (
                   <span className="top-pill range-pill" title="Date range in this workspace">
-                    <CalendarRange size={14} /> {rangeLabel}
+                    <CalendarRange size={14} strokeWidth={1.6} /> {rangeLabel}
                   </span>
                 )}
                 <span className={`live-pill tone-${stateTone(detail?.state, !!detail?.needs_rerun)}`} title={statusTitle}>
@@ -330,12 +294,9 @@ export default function Layout() {
                   aria-label="Download PDF report"
                   title={readyish ? "Download PDF report" : "The report is available once the analysis has finished"}
                 >
-                  {reportBusy ? <Loader2 size={16} className="spin" /> : <Download size={16} />}
-                  <span className="top-report-label">Report</span>
+                  {reportBusy ? <Loader2 size={15} className="spin" /> : <Download size={15} strokeWidth={1.7} />}
+                  <span className="top-report-label">Export PDF</span>
                 </button>
-                <NavLink to="/insights" className="round-btn" aria-label="Model notes & methods" title="Model notes & methods">
-                  <Sparkles size={17} strokeWidth={1.9} />
-                </NavLink>
                 <AccountMenu />
               </div>
             </header>
@@ -345,9 +306,6 @@ export default function Layout() {
                 <div className="page-head-text">
                   <h1 className="page-title">{meta.title}</h1>
                   <p className="page-subtitle">{meta.subtitle}</p>
-                </div>
-                <div className="page-orb" aria-hidden="true">
-                  <span className="orb-core" />
                 </div>
               </div>
 
@@ -468,20 +426,9 @@ export default function Layout() {
               {detail && !blockingJob && (
                 <footer className="content-foot">
                   <span>
-                    {detail.kind === "demo" ? (
-                      <>
-                        <CheckCircle2 size={13} /> Built-in demo workspace · read-only
-                      </>
-                    ) : (
-                      <>
-                        <Database size={13} /> {detail.name} · {stateLabel(detail.state, !!detail.needs_rerun)}
-                      </>
-                    )}
-                  </span>
-                  <span>
-                    <Link to="/insights" className="link-btn">
-                      How the models work
-                    </Link>
+                    {detail.kind === "demo"
+                      ? "Demo workspace · read-only"
+                      : `${detail.name} · ${stateLabel(detail.state, !!detail.needs_rerun)}`}
                   </span>
                 </footer>
               )}
@@ -489,7 +436,6 @@ export default function Layout() {
           </div>
         </div>
       </div>
-      <Assistant />
       <UploadWizard />
       <SettingsModal />
     </>

@@ -138,28 +138,28 @@ export const CURRENCY_OPTIONS: { code: string; symbol: string; name: string }[] 
 /** "Next 12 months" / "Next 6 months" from a numeric outcome window. */
 export const windowMonthsLabel = (m?: number | null): string => `${m ?? 12} months`;
 
-// Palette lifted from the reference design: indigo, teal, amber, ink, slate.
+// Palette aligned with the ACRU finance reference: lime/leaf green, chartreuse, amber-orange, charcoal, slate.
 export const SEGMENT_COLORS: Record<string, string> = {
-  Champions: "#4734F6",
-  "Loyal Customers": "#3B9181",
-  "New & Promising": "#8B5CF6",
-  "At Risk": "#F8AF1C",
-  "Occasional / Regulars": "#3B82F6",
-  Hibernating: "#F43F5E",
+  Champions: "#6EBE28",
+  "Loyal Customers": "#98D833",
+  "New & Promising": "#525866",
+  "At Risk": "#F59E3D",
+  "Occasional / Regulars": "#ECE338",
+  Hibernating: "#E87A3E",
 };
 
-export const segmentColor = (name: string): string => SEGMENT_COLORS[name] ?? "#B4BDCA";
+export const segmentColor = (name: string): string => SEGMENT_COLORS[name] ?? "#9CA3AF";
 
 export const CHART_COLORS = [
-  "#4734F6",
-  "#3B9181",
-  "#F8AF1C",
-  "#3B82F6",
-  "#8B5CF6",
-  "#F43F5E",
-  "#0EA5E9",
-  "#F97316",
-  "#EC4899",
-  "#2FB574",
-  "#B4BDCA",
+  "#6EBE28",
+  "#98D833",
+  "#F59E3D",
+  "#ECE338",
+  "#141517",
+  "#525866",
+  "#8AD12A",
+  "#F39A38",
+  "#9CA3AF",
+  "#4B5563",
+  "#D1D5DB",
 ];

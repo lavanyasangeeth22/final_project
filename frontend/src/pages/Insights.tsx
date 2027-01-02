@@ -9,13 +9,6 @@ import {
   YAxis,
 } from "recharts";
 import {
-  Activity,
-  BrainCircuit,
-  CheckCircle2,
-  Database,
-  FlaskConical,
-  GitBranch,
-  ShieldCheck,
   Tags,
   TrendingUp,
   UserMinus,
@@ -26,7 +19,7 @@ import { useApi } from "../api";
 import { useWorkspace } from "../workspace";
 import type { Insights, Kpis, ModuleKey, Quality } from "../types";
 import { gbp, gbpCompact, num, pct } from "../format";
-import { ChartCard, ChartTooltip, ErrorBlock, InfoNote, LoadingBlock, Pill } from "../components/ui";
+import { ChartCard, ChartTooltip, ErrorBlock, LoadingBlock, Pill } from "../components/ui";
 
 const fmtModel = (s: string) => s.replace(" (baseline)", "");
 
@@ -308,24 +301,6 @@ export default function InsightsPage() {
                   </tbody>
                 </table>
               </div>
-              <InfoNote>
-                {naiveFc ? (
-                  <>
-                    The selected model ({fmtModel(forecast.best_model)}) scores {pct(bestFcWmape, 2)} WMAPE versus{" "}
-                    {pct(naiveFc.wmape ?? 0, 2)} for the Seasonal Naive baseline —{" "}
-                    {fcGap != null && fcGap >= 0
-                      ? `${pct(Math.abs(fcGap), 2)} points ${fcGap > 0.005 ? "better" : "different"}`
-                      : `${pct(Math.abs(fcGap ?? 0), 2)} points worse`}
-                    . Every candidate is trained on the same history up to <strong>{forecast.holdout?.origin_week}</strong> and scored on the
-                    following {forecast.holdout?.weeks ?? 0} weeks.
-                  </>
-                ) : (
-                  <>
-                    Every candidate is trained on the same history up to <strong>{forecast.holdout?.origin_week}</strong> and scored on the
-                    following {forecast.holdout?.weeks ?? 0} weeks.
-                  </>
-                )}
-              </InfoNote>
             </ChartCard>
           )}
 
@@ -401,177 +376,11 @@ export default function InsightsPage() {
         </section>
       )}
 
-      {segmentation && (
-        <section className="grid grid-1-2">
-          <ChartCard title="Segmentation quality by k" subtitle="Silhouette score across candidate cluster counts">
-            {segK.length === 0 ? (
-              <p className="muted">No cluster comparison was recorded.</p>
-            ) : (
-              <ResponsiveContainer width="100%" height={220}>
-                <BarChart data={segK} margin={{ top: 10, right: 8, left: -16, bottom: 0 }}>
-                  <CartesianGrid stroke="rgba(22,18,16,0.07)" vertical={false} />
-                  <XAxis dataKey="k" tick={{ fill: "#8A90A0", fontSize: 12 }} axisLine={false} tickLine={false} tickFormatter={(v) => `k=${v}`} />
-                  <YAxis domain={segDomain} tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} />
-                  <Tooltip content={<ChartTooltip formatter={(v: number) => v.toFixed(3)} />} cursor={{ fill: "rgba(71,52,246,0.05)" }} />
-                  <Bar dataKey="silhouette" name="Silhouette" radius={[6, 6, 0, 0]} maxBarSize={46}>
-                    {segK.map((d) => (
-                      <Cell key={d.k} fill={d.k === segmentation.k ? "#3B9181" : "rgba(71,52,246,0.55)"} />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            )}
-            <p className="fine-print">
-              {segBest
-                ? segBest.k === segmentation.k
-                  ? `k=${segmentation.k} maximises silhouette (${Number(segBest.silhouette).toFixed(3)}) and is the cluster count used for this workspace.`
-                  : `k=${segBest.k} maximises silhouette (${Number(segBest.silhouette).toFixed(3)}); k=${segmentation.k} (silhouette ${Number(segmentation.silhouette).toFixed(3)}) is the largest k within 0.05 of the maximum, chosen so each segment maps to a distinct marketing action.`
-                : `k=${segmentation.k} is the cluster count used for this workspace (silhouette ${Number(segmentation.silhouette).toFixed(3)}).`}
-            </p>
-          </ChartCard>
-
-          <ChartCard title="Method & assumptions" subtitle="How segmentation is fitted for this workspace">
-            <ul className="bullet-list">
-              <li><strong>Method:</strong> {segmentation.method ?? "K-Means on standardised RFM features"}.</li>
-              <li><strong>Features:</strong> {(segmentation.features ?? []).join(", ") || "RFM features"}.</li>
-              <li><strong>Snapshot date:</strong> {segmentation.snapshot_date}. Segments describe observed purchase behaviour up to this date.</li>
-            </ul>
-            <InfoNote>
-              Segments are descriptive, not causal — use them to prioritise campaigns, then validate with controlled tests.
-            </InfoNote>
-          </ChartCard>
-        </section>
-      )}
-
-      {(hasChurn || hasClv) && (
-        <section className="grid grid-2">
-          {hasChurn && churn && (
-            <ChartCard
-              title="Churn classifier — holdout metrics"
-              subtitle={`20% stratified holdout (n = ${num(setup?.test_customers ?? 0)}) · positive class = no purchase in next ${outcomeMonths} months`}
-            >
-              <div className="table-wrap">
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>Model</th>
-                      <th className="num">ROC-AUC</th>
-                      <th className="num">PR-AUC</th>
-                      <th className="num">Brier</th>
-                      <th className="num">Recall@20%</th>
-                      <th className="num">Accuracy</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {churnRows.map((r) => (
-                      <tr key={r.name} className={r.best ? "row-best" : ""}>
-                        <td className="strong">
-                          {r.name} {r.best && <span className="tag tag-good">selected</span>}
-                        </td>
-                        <td className="num strong">{(r.roc_auc ?? 0).toFixed(4)}</td>
-                        <td className="num">{(r.pr_auc ?? 0).toFixed(4)}</td>
-                        <td className="num">{(r.brier ?? 0).toFixed(4)}</td>
-                        <td className="num">{pct((r.recall_top20pct ?? 0) * 100, 1)}</td>
-                        <td className="num">{pct((r.accuracy ?? 0) * 100, 1)}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <InfoNote>
-                Design: features come from <strong>{setup?.feature_window ?? "history before the cutoff"}</strong>; outcomes are measured in{" "}
-                <strong>{setup?.label_window ?? `the ${outcomeMonths} months after the cutoff`}</strong>. No future information leaks into the
-                features — the cutoff design mirrors how the model is deployed (predict the next {outcomeMonths} months from history up to today).
-              </InfoNote>
-            </ChartCard>
-          )}
-
-          {hasClv && clv && (
-            <ChartCard
-              title="CLV regressor — holdout metrics"
-              subtitle={`80/20 split of customers active before the cutoff (n = ${num(setup?.test_customers ?? 0)})`}
-            >
-              <div className="table-wrap">
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>Model</th>
-                      <th className="num">MAE</th>
-                      <th className="num">RMSE</th>
-                      <th className="num">R²</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {clvRows.map((r) => (
-                      <tr key={r.name} className={r.best ? "row-best" : ""}>
-                        <td className="strong">
-                          {r.name} {r.best && <span className="tag tag-good">selected</span>}
-                        </td>
-                        <td className="num strong">{gbp(r.mae ?? 0, 0)}</td>
-                        <td className="num">{gbp(r.rmse ?? 0, 0)}</td>
-                        <td className="num">{r.r2 != null ? r.r2.toFixed(3) : "—"}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              {(setup?.features ?? []).length > 0 && (
-                <div className="feature-list">
-                  <div className="feature-list-title">Model inputs ({setup!.features.length})</div>
-                  <div className="tag-cloud">
-                    {setup!.features.map((f) => (
-                      <span className="tag" key={f}>{f}</span>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </ChartCard>
-          )}
-        </section>
-      )}
-
-      {(churn || clv) && (
-        <section className="grid grid-2">
-          {churn && churn.feature_importance?.length > 0 && (
-            <ChartCard title="Churn feature importance" subtitle="Share of model importance (%)">
-              <div className="imp-list">
-                {churn.feature_importance.map((f, i) => (
-                  <div className="imp-row" key={f.feature}>
-                    <span className="imp-rank">{i + 1}</span>
-                    <span className="imp-name">{f.feature}</span>
-                    <div className="imp-track">
-                      <div className="imp-fill" style={{ width: `${(f.importance_pct / Math.max(0.01, churn.feature_importance[0].importance_pct)) * 100}%`, background: "linear-gradient(90deg,#F43F5E,#F8AF1C)" }} />
-                    </div>
-                    <span className="imp-val">{pct(f.importance_pct, 1)}</span>
-                  </div>
-                ))}
-              </div>
-            </ChartCard>
-          )}
-          {clv && clv.feature_importance?.length > 0 && (
-            <ChartCard title="CLV feature importance" subtitle="Share of gain in the growth-ratio model (%)">
-              <div className="imp-list">
-                {clv.feature_importance.map((f, i) => (
-                  <div className="imp-row" key={f.feature}>
-                    <span className="imp-rank">{i + 1}</span>
-                    <span className="imp-name">{f.feature}</span>
-                    <div className="imp-track">
-                      <div className="imp-fill" style={{ width: `${(f.importance_pct / Math.max(0.01, clv.feature_importance[0].importance_pct)) * 100}%`, background: "linear-gradient(90deg,#3B9181,#3B82F6)" }} />
-                    </div>
-                    <span className="imp-val">{pct(f.importance_pct, 1)}</span>
-                  </div>
-                ))}
-              </div>
-            </ChartCard>
-          )}
-        </section>
-      )}
-
       {elasticity && (
         <ChartCard
           title="Price elasticity by category"
-          subtitle={`Within-item fixed-effects estimate of how unit demand responds to a 1% price change · longer bar = more price-sensitive · ${elHigh} of ${elSorted.length} categories are high-confidence`}
-          right={<Pill tone="teal">Overall ε = {Number(elasticity.overall?.elasticity ?? 0).toFixed(2)}{elasticity.overall?.se != null ? ` · SE ${elasticity.overall.se.toFixed(3)}` : ""}</Pill>}
+          subtitle={`How unit demand responds to a 1% price change · longer bar = more price-sensitive`}
+          right={<Pill tone="teal">Overall ε = {Number(elasticity.overall?.elasticity ?? 0).toFixed(2)}</Pill>}
         >
           {elSorted.length === 0 ? (
             <p className="muted">No category-level elasticity estimates are available for this dataset.</p>
@@ -633,102 +442,8 @@ export default function InsightsPage() {
               </div>
             </div>
           )}
-          <InfoNote>
-            <strong>Method:</strong> {elasticity.method}. Each item&apos;s weekly units are regressed on its average selling price after
-            removing item means, so stable differences between products (e.g. expensive vs cheap lines) cannot bias the estimate.
-            Elasticities are clipped to [−4, −0.5] for the simulator. <strong>Assumption:</strong> constant elasticity within each
-            category; cross-category and competitor effects are ignored.
-          </InfoNote>
         </ChartCard>
       )}
-
-      <section className="grid grid-2">
-        <ChartCard title="Data pipeline & quality" subtitle="Source rows → cleaned transaction table → analytics tables">
-          <div className="funnel-list">
-            <div className="funnel-row"><span>Raw rows</span><strong>{num(q.rows_raw ?? detail?.source?.rows_raw ?? 0)}</strong></div>
-            <div className="funnel-row minus"><span>Exact duplicates removed</span><strong>−{num(q.duplicates_removed ?? 0)}</strong></div>
-            <div className="funnel-row minus"><span>Cancellations / returns removed</span><strong>−{num(q.cancelled_removed ?? 0)}</strong></div>
-            <div className="funnel-row minus"><span>Invalid dates removed</span><strong>−{num(q.invalid_date_removed ?? 0)}</strong></div>
-            <div className="funnel-row minus"><span>Non-product lines (postage, fees, adjustments)</span><strong>−{num(q.non_product_removed ?? 0)}</strong></div>
-            <div className="funnel-row minus"><span>Non-positive quantity</span><strong>−{num(q.nonpositive_qty_removed ?? 0)}</strong></div>
-            <div className="funnel-row minus"><span>Non-positive price</span><strong>−{num(q.nonpositive_price_removed ?? 0)}</strong></div>
-            <div className="funnel-row plus"><span>Clean transaction lines</span><strong>{num(q.rows_clean ?? 0)}</strong></div>
-          </div>
-          <div className="data-notes">
-            <div>
-              <Database size={14} /> <strong>Period:</strong>{" "}
-              {dateStart && dateEnd ? `${dateStart} → ${dateEnd}` : "Date range not recorded"}
-              {kpis.total_orders != null ? ` · ${num(kpis.total_orders)} orders` : ""}
-              {kpis.total_customers != null ? ` · ${num(kpis.total_customers)} identified customers` : ""}
-            </div>
-            <div><Tags size={14} /> <strong>Categories:</strong> {catModeText}</div>
-            <div>
-              <Users size={14} /> <strong>Missing customer IDs:</strong> {num(q.missing_customer_rows_clean ?? 0)} clean lines
-              ({pct(q.missing_customer_revenue_share_pct ?? 0)} of revenue) kept in revenue KPIs, excluded from customer models
-            </div>
-            <div>
-              <Activity size={14} /> <strong>Weeks:</strong>{" "}
-              {counts.weeks_count != null
-                ? `${num(counts.weeks_count)} weeks in the weekly grid${counts.weeks_with_revenue != null ? ` · ${num(counts.weeks_with_revenue)} with revenue` : ""}`
-                : "Weekly date coverage depends on the mapped invoice dates"}
-            </div>
-          </div>
-        </ChartCard>
-
-        <ChartCard title="Limitations & responsible use" subtitle="What these models can and cannot tell you">
-          <ul className="limit-list">
-            <li>
-              <ShieldCheck size={15} />
-              <div><strong>No campaign / control data.</strong> The dataset contains no marketing treatments, so uplift cannot be
-              estimated honestly. The targeting simulator is a transparent what-if calculator with explicit assumptions, not a trained
-              causal model — validate with A/B tests before spending.</div>
-            </li>
-            <li>
-              <FlaskConical size={15} />
-              <div><strong>Constant-elasticity approximation.</strong> Price responses are averaged over observed price variation and
-              extrapolated to discounts/increases; large moves (&gt; 25%) or competitor reactions may break the assumption.</div>
-            </li>
-            <li>
-              <GitBranch size={15} />
-              <div><strong>Category labels depend on your mapping.</strong>{" "}
-                {catMode === "mapped"
-                  ? "Categories come from the category column you mapped during upload; model results are only as consistent as those labels."
-                  : "When no category column is mapped, product families are inferred from description keywords and unclassified lines fall into \"Other\"."}</div>
-            </li>
-            <li>
-              <BrainCircuit size={15} />
-              <div><strong>Single-business snapshot.</strong>{" "}
-                {dateStart && dateEnd ? `This workspace covers ${dateStart} to ${dateEnd}.` : "This workspace covers one business over one period."}{" "}
-                Seasonality and elasticities may not transfer to other retailers or periods.</div>
-            </li>
-            <li>
-              <Wallet size={15} />
-              <div><strong>Churn is behavioural, not contractual.</strong> &quot;Churn&quot; = no purchase in the next {outcomeMonths} months;
-              some customers are simply infrequent buyers. CLV estimates are point projections with heavy-tailed errors — use ranges for
-              decisions.</div>
-            </li>
-            <li>
-              <Database size={15} />
-              <div><strong>No demographics or margin data.</strong> Margins are user inputs in the simulator; real product costs would
-              sharpen profit estimates.</div>
-            </li>
-          </ul>
-        </ChartCard>
-      </section>
-
-      <div className="card repro-card">
-        <div className="repro-title"><CheckCircle2 size={16} /> Reproducibility</div>
-        <div className="repro-steps">
-          <code>prepare: clean &amp; validate mapped rows → analytics tables</code>
-          <code>train: forecast · segments · churn · CLV · elasticity</code>
-          <code>serve: active workspace version → /api/*</code>
-        </div>
-        <p className="fine-print">
-          Every workspace runs the same parameterised pipeline in a background job, and all metrics on this page are computed on
-          held-out data at training time and stored with the active version of the workspace (&quot;{detail?.active_version ?? "v1"}&quot;).
-          Change training settings in Data settings and rerun to recompute them. Models are deterministic (seed 42).
-        </p>
-      </div>
     </div>
   );
 }

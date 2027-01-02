@@ -25,7 +25,6 @@ import {
   DownloadButton,
   EmptyBlock,
   ErrorBlock,
-  InfoNote,
   LoadingBlock,
 } from "../components/ui";
 
@@ -337,8 +336,8 @@ export default function SegmentsPage() {
         )}
       </ChartCard>
 
-      <section className="grid grid-2-1">
-        <ChartCard title="Segment profile table" subtitle="Averages across all customers in each cluster">
+      <section className="grid">
+        <ChartCard title="Segment profile table" subtitle="Averages across all customers in each group">
           <div className="table-wrap">
             <table className="table">
               <thead>
@@ -374,49 +373,6 @@ export default function SegmentsPage() {
             </table>
           </div>
         </ChartCard>
-
-        <div className="stack">
-          <ChartCard title="Choosing k" subtitle="Silhouette score by number of clusters">
-            {sil.length === 0 ? (
-              <EmptyBlock message="No cluster comparison was recorded." />
-            ) : (
-              <ResponsiveContainer width="100%" height={172}>
-                <BarChart data={sil} margin={{ top: 8, right: 8, left: -16, bottom: 0 }}>
-                  <CartesianGrid stroke="rgba(22,18,16,0.07)" vertical={false} />
-                  <XAxis dataKey="k" tick={{ fill: "#8A90A0", fontSize: 12 }} axisLine={false} tickLine={false} tickFormatter={(v) => `k=${v}`} />
-                  <YAxis domain={silDomain} tick={{ fill: "#8A90A0", fontSize: 11 }} axisLine={false} tickLine={false} />
-                  <Tooltip content={<ChartTooltip formatter={(v: number) => v.toFixed(3)} />} cursor={{ fill: "rgba(71,52,246,0.05)" }} />
-                  <Bar dataKey="silhouette" name="Silhouette" radius={[6, 6, 0, 0]} maxBarSize={42}>
-                    {sil.map((d) => (
-                      <Cell key={d.k} fill={d.k === data.k ? "#3B9181" : "rgba(71,52,246,0.55)"} />
-                    ))}
-                  </Bar>
-                </BarChart>
-              </ResponsiveContainer>
-            )}
-            {bestSil && (
-              <p className="fine-print">
-                k={bestSil.k} has the highest silhouette ({Number(bestSil.silhouette).toFixed(3)}); the pipeline chooses the largest k
-                within 0.05 of the best — <strong>k={data.k}</strong> ({Number(data.silhouette).toFixed(3)}) — for distinct, actionable
-                groups without sacrificing much cohesion.
-              </p>
-            )}
-          </ChartCard>
-
-          <div className="card method-card">
-            <h3 className="card-title">Method</h3>
-            <ul className="bullet-list">
-              <li><strong>Features:</strong> {(data.features ?? []).join(", ")}</li>
-              <li><strong>Algorithm:</strong> K-Means (n_init=10, seed 42) on standardized features; k chosen by silhouette across k = {kRange}.</li>
-              <li><strong>RFM scores:</strong> quintiles 1–5 (5 = best) computed on recency, frequency and monetary value.</li>
-              <li><strong>Labels:</strong> clusters are named by their RFM profile — most valuable cluster first, then at-risk, new, loyal, occasional, hibernating.</li>
-            </ul>
-            <InfoNote>
-              Segments describe <strong>observed purchase behaviour</strong> up to the snapshot date ({data.snapshot_date}). They are
-              descriptive, not causal — use them to prioritise campaigns, then validate with controlled tests.
-            </InfoNote>
-          </div>
-        </div>
       </section>
     </div>
   );
